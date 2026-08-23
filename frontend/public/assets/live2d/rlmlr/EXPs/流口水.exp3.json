@@ -1,0 +1,30 @@
+{
+    "Type": "Live2D Expression",
+    "Parameters": [
+        {
+            "Id": "nomouth",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "nomouth2",
+            "Value": 0.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "nomouth3",
+            "Value": 0.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "noeyes",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "liukoushui",
+            "Value": 1.0,
+            "Blend": "Add"
+        }
+    ]
+}

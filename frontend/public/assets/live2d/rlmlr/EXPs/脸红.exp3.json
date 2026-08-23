@@ -1,0 +1,25 @@
+{
+    "Type": "Live2D Expression",
+    "Parameters": [
+        {
+            "Id": "nomouth",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "shy",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "nopupil",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "heart",
+            "Value": 1.0,
+            "Blend": "Add"
+        }
+    ]
+}

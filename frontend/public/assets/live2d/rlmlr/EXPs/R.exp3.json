@@ -1,0 +1,20 @@
+{
+    "Type": "Live2D Expression",
+    "Parameters": [
+        {
+            "Id": "Param18",
+            "Value": -0.55146324634552,
+            "Blend": "Add"
+        },
+        {
+            "Id": "Param19",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "ParamR",
+            "Value": 1.0,
+            "Blend": "Add"
+        }
+    ]
+}

@@ -1,0 +1,8 @@
+dist/
+node_modules/
+frontend/public/assets/live2d/
+prompts/
+data/
+package-lock.json
+.venv/
+.claude/

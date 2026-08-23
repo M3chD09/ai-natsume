@@ -1,0 +1,178 @@
+/* ========== 设置面板状态：表单 / 保存 / 记忆管理 ========== */
+
+import { computed, reactive } from 'vue'
+import { API } from '../../js/api.js'
+import { showToast } from '../../js/toast.js'
+import { confirmBox } from './ui.js'
+
+/** 各设置 tab 共用的表单访问：form 计算属性 + 字段是否需重启判断 */
+export function useSettingsForm() {
+    const form = computed(() => settings.form)
+    const restartRequired = (key) => settings.restartRequired.includes(key)
+    return { form, restartRequired }
+}
+
+export const SETTINGS_TABS = [
+    { id: 'llm', label: '🤖 LLM' },
+    { id: 'image', label: '🎨 图片' },
+    { id: 'tts', label: '🔊 TTS' },
+    { id: 'logging', label: '📝 日志' },
+    { id: 'memory', label: '🧠 记忆' },
+]
+
+export const settings = reactive({
+    visible: false,
+    activeTab: 'llm',
+    // 后端原始配置（保存时的合并基准，保留未在表单中展示的字段）
+    currentData: {},
+    restartRequired: [],
+    // 编辑副本：open() 时 JSON 深拷贝 currentData（structuredClone 对 Proxy 抛
+    // DataCloneError，见下方 deepClone），所有字段 v-model 直绑。
+    // 所有 tab 同时挂载（v-show 切换），切 tab 天然不丢修改。
+    // null = 尚未加载（tab 组件以 v-if 门控，避免对空对象求值深层路径时崩溃）
+    form: null,
+    // 每次 open() 自增，作为 tab 容器的 :key 强制重挂载：
+    // 清掉 ModelField 拉取状态机等组件内部状态、刷新 VoiceMapField 的表情列表
+    formVersion: 0,
+
+    // memory tab 运行时数据
+    memories: null,
+    // getMemories 失败标志：memories===null 既可能是"加载中"也可能是失败，用它与错误文案区分
+    memoryTabError: false,
+    summary: null,
+})
+
+/** 深拷贝（JSON 法）：不能用 structuredClone——reactive 对象是 Proxy，克隆会抛 DataCloneError */
+function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj))
+}
+
+/** 打开设置面板：拉取配置并生成编辑副本 */
+export async function openSettings() {
+    settings.visible = true
+    // 各配置节骨架：后端配置缺节时 v-model 深层路径（如 form.llm.type）不崩溃
+    const skeleton = {
+        llm: {},
+        image: { auto_image: {} },
+        tts: {},
+        logging: {},
+        memory: {},
+    }
+    const data = await API.getSettings()
+    if (!data) {
+        // 后端不可达时提示，保持 form 为 null 让 tab 区不挂载（避免空表单崩溃）
+        settings.currentData = {}
+        settings.restartRequired = []
+        settings.form = null
+        showToast('⚠️ 无法连接后端，设置可能为空')
+        return
+    }
+    settings.currentData = deepMerge(skeleton, data.config || {})
+    settings.restartRequired = data.restart_required || []
+    settings.form = deepClone(settings.currentData)
+    settings.formVersion++
+}
+
+export function closeSettings() {
+    settings.visible = false
+}
+
+/** 深度合并 override 到 base（保留 base 中未展示的字段）。
+ * 注意 typeof null === 'object'，必须先排除 null，否则对 null 递归 Object.keys 会抛错 */
+function deepMerge(base, override) {
+    for (const key of Object.keys(override)) {
+        const b = base[key]
+        const o = override[key]
+        if (
+            key in base &&
+            b !== null &&
+            o !== null &&
+            typeof b === 'object' &&
+            !Array.isArray(b) &&
+            typeof o === 'object' &&
+            !Array.isArray(o)
+        ) {
+            deepMerge(b, o)
+        } else {
+            base[key] = o
+        }
+    }
+    return base
+}
+
+/** 保存：合并编辑副本到原始配置后 PUT */
+export async function saveSettings() {
+    if (!settings.form) return
+    try {
+        const merged = deepMerge(deepClone(settings.currentData), settings.form)
+        const result = await API.saveSettings(merged)
+
+        if (result.saved) {
+            showToast('✅ 设置已保存')
+            if (result.applied && result.applied.length > 0) {
+                showToast(`⚡ 已即时生效: ${result.applied.join(', ')}`)
+            }
+            // warning 是 restart_required 提示的超集（后端把"需重启"与"凭据明文落盘"
+            // 拼成一条），有它就不再单独 toast 需重启，避免重复
+            if (result.warning) {
+                showToast('⚠️ ' + result.warning)
+            } else if (result.restart_required && result.restart_required.length > 0) {
+                showToast(`🔄 需重启: ${result.restart_required.join(', ')}`)
+            }
+        } else {
+            showToast('❌ 保存失败')
+        }
+    } catch (e) {
+        showToast('❌ 保存失败: ' + e.message)
+    }
+}
+
+/* ===== Memory tab ===== */
+
+/** 加载记忆列表与会话摘要（打开 memory tab 时调用） */
+export async function loadMemoryTab() {
+    settings.memoryTabError = false
+    settings.memories = await API.getMemories()
+    if (settings.memories === null) settings.memoryTabError = true
+    settings.summary = await API.getMemorySummary()
+}
+
+export async function addMemory(content, kind) {
+    if (!content.trim()) {
+        showToast('⚠️ 内容不能为空')
+        return false
+    }
+    const ok = await API.addMemory(content.trim(), kind, 0.5)
+    showToast(ok ? '✅ 已添加' : '❌ 添加失败')
+    if (ok) await loadMemoryTab()
+    return ok
+}
+
+export async function updateMemory(id, fields) {
+    const ok = await API.updateMemory(id, fields)
+    showToast(ok ? '✅ 已保存' : '❌ 保存失败')
+    if (ok) await loadMemoryTab()
+    return ok
+}
+
+export async function deleteMemory(m) {
+    const ok = await confirmBox('删除记忆', `确定删除记忆「${m.content}」？`)
+    if (!ok) return
+    const done = await API.deleteMemory(m.id)
+    showToast(done ? '✅ 已删除' : '❌ 删除失败')
+    if (done) await loadMemoryTab()
+}
+
+export async function clearMemories() {
+    const ok = await confirmBox('清空全部记忆', '确定清空全部记忆？（含会话摘要）')
+    if (!ok) return
+    const done = await API.clearMemories()
+    showToast(done ? '✅ 已清空' : '❌ 清空失败')
+    if (done) await loadMemoryTab()
+}
+
+export async function resetMemorySummary() {
+    const ok = await API.resetMemorySummary()
+    showToast(ok ? '✅ 摘要已重置' : '❌ 重置失败')
+    if (ok) await loadMemoryTab()
+}

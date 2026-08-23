@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>四季夏目 — 桌宠</title>
+
+        <!-- Live2D Cubism Core (早于 PixiJS 加载) -->
+        <script src="/assets/live2d/live2dcubismcore.min.js"></script>
+        <!-- PixiJS 7 -->
+        <script src="/assets/live2d/pixi.min.js"></script>
+        <!-- process.env 补丁：vendored pixi-live2d-display.min.js 裸引用
+             process.env.NODE_ENV（pixi/cubismcore 用 typeof 安全探测，不需要它） -->
+        <script>
+            window.process = { env: { NODE_ENV: 'production' } }
+        </script>
+        <!-- pixi-live2d-display (Cubism 4) -->
+        <script src="/assets/live2d/pixi-live2d-display.min.js"></script>
+
+        <link rel="stylesheet" href="mascot.css" />
+    </head>
+    <body>
+        <div id="mascot-container">
+            <canvas id="live2d-canvas"></canvas>
+        </div>
+
+        <!-- 桌宠入口（ES module，Vite 打包；Live2DRenderer 由 live2d.js 模块提供） -->
+        <script type="module" src="/js/mascot-renderer.js"></script>
+    </body>
+</html>

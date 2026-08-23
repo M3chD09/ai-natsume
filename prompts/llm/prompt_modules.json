@@ -1,0 +1,50 @@
+{
+  "modules": {
+    "paren": {
+      "on": {
+        "ja": "llm/modules/paren/on_ja.md",
+        "zh": "llm/modules/paren/on_zh.md"
+      },
+      "off": {
+        "ja": "llm/modules/paren/off_ja.md",
+        "zh": "llm/modules/paren/off_zh.md"
+      }
+    },
+    "stage": {
+      "crush": {
+        "ja": "llm/modules/stage/crush_ja.md",
+        "zh": "llm/modules/stage/crush_zh.md"
+      },
+      "new_lovers": {
+        "ja": "llm/modules/stage/new_lovers_ja.md",
+        "zh": "llm/modules/stage/new_lovers_zh.md"
+      },
+      "dating": {
+        "ja": "llm/modules/stage/dating_ja.md",
+        "zh": "llm/modules/stage/dating_zh.md"
+      },
+      "long_term": {
+        "ja": "llm/modules/stage/long_term_ja.md",
+        "zh": "llm/modules/stage/long_term_zh.md"
+      }
+    },
+    "relation": {
+      "crush": {
+        "ja": "llm/modules/relation/crush_ja.md",
+        "zh": "llm/modules/relation/crush_zh.md"
+      },
+      "new_lovers": {
+        "ja": "llm/modules/relation/new_lovers_ja.md",
+        "zh": "llm/modules/relation/new_lovers_zh.md"
+      },
+      "dating": {
+        "ja": "llm/modules/relation/dating_ja.md",
+        "zh": "llm/modules/relation/dating_zh.md"
+      },
+      "long_term": {
+        "ja": "llm/modules/relation/long_term_ja.md",
+        "zh": "llm/modules/relation/long_term_zh.md"
+      }
+    }
+  }
+}

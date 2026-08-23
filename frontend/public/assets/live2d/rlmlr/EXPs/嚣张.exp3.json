@@ -1,0 +1,15 @@
+{
+    "Type": "Live2D Expression",
+    "Parameters": [
+        {
+            "Id": "xiaozhang",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "nomouth",
+            "Value": 1.0,
+            "Blend": "Add"
+        }
+    ]
+}

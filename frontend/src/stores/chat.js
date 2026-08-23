@@ -1,0 +1,421 @@
+/* ========== 聊天状态：消息列表 / SSE 流式 / TTS / 画图 ========== */
+
+import { reactive } from 'vue'
+import { API } from '../../js/api.js'
+import { showToast } from '../../js/toast.js'
+import { Live2DRenderer } from '../../js/live2d.js'
+import { confirmBox } from './ui.js'
+
+let _nextId = 1
+
+/**
+ * 请求超时兜底：超时后按 fallbackValue 结算（null/undefined = 失败语义，
+ * 调用方据此提示；传入具体值则视为成功结果）。
+ */
+function withTimeout(promise, ms, fallbackValue = null) {
+    return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(fallbackValue), ms))])
+}
+
+export const chat = reactive({
+    messages: [],
+    isProcessing: false,
+    // 画图与聊天流并发的竞态保护
+    chatActive: false,
+    voiceEnabled: true,
+
+    // 画图对话框状态
+    drawVisible: false,
+    drawScenes: [],
+    drawSelectedScene: null,
+    drawPrompt: '',
+
+    // 图片查看器状态
+    viewerSrc: '',
+})
+
+function addMessage(fields) {
+    const msg = { id: _nextId++, content: '', ...fields }
+    chat.messages.push(msg)
+    // 返回数组中的 reactive 代理而非原始对象：直接改原始对象不触发 Proxy set，
+    // 流式追加 content 时界面不会更新
+    return chat.messages[chat.messages.length - 1]
+}
+
+/* ===== 消息构造 ===== */
+
+export function addUserMessage(text) {
+    return addMessage({ role: 'user', content: text })
+}
+
+export function addAIMessage(text = '', typing = false) {
+    return addMessage({ role: 'ai', content: text, typing })
+}
+
+export function addSystemMessage(text) {
+    return addMessage({ role: 'system', content: text })
+}
+
+export function addErrorMessage(text) {
+    return addMessage({ role: 'error', content: `⚠️ ${text}` })
+}
+
+/** 移除一条消息（重试时删除本轮失败气泡） */
+export function removeMessage(id) {
+    const i = chat.messages.findIndex((m) => m.id === id)
+    if (i >= 0) chat.messages.splice(i, 1)
+}
+
+/* ===== 发送与流式接收 ===== */
+
+/**
+ * 发送消息（可传 text 覆盖输入框内容，供"重试"复用）
+ * @param {string} [text]
+ * @param {string} [requestId]
+ */
+export function send(text, requestId = '') {
+    const inputArea = document.getElementById('message-input')
+    const content = (text !== undefined ? text : inputArea?.value || '').trim()
+    if (!content || chat.isProcessing) return
+    const chatRequestId = requestId || crypto.randomUUID()
+
+    const userMsg = addUserMessage(content)
+    if (inputArea) {
+        inputArea.value = ''
+        inputArea.style.height = 'auto'
+    }
+    chat.isProcessing = true
+    chat.chatActive = true
+
+    const aiMsg = addAIMessage('', true)
+
+    // 本次对话中 AI 触发的 emotion，用于随 TTS 请求选择 voice
+    let currentEmotion = null
+
+    API.chatStream(
+        content,
+        {
+            onChunk: (chunk) => {
+                // 直接追加到响应式字符串，Vue 只 patch 该消息的文本节点
+                aiMsg.content += chunk
+            },
+            onImagePending: () => {
+                aiMsg.imagePending = true
+            },
+            onImage: (imageData) => {
+                aiMsg.imagePending = false
+                if (imageData.image_path) aiMsg.imagePath = imageData.image_path
+            },
+            onImageError: (errorMsg) => {
+                aiMsg.imagePending = false
+                aiMsg.imageError = errorMsg
+            },
+            onExpression: (emotion) => {
+                currentEmotion = emotion
+                Live2DRenderer.setExpression(emotion)
+            },
+            onDone: (fullText) => {
+                aiMsg.typing = false
+                chat.isProcessing = false
+                chat.chatActive = false
+
+                // 自动 TTS 播放；currentEmotion 归一化为 "" 避免请求体带 null
+                if (chat.voiceEnabled && fullText) playTTS(fullText, aiMsg, currentEmotion || '')
+            },
+            onError: (error, retryable) => {
+                handleStreamError(error, retryable, content, userMsg, aiMsg, chatRequestId)
+            },
+        },
+        chatRequestId,
+    )
+}
+
+/**
+ * 流式出错：保留已流出的部分文本，气泡下追加错误提示
+ * （可重试错误附"重试"按钮，重发本条消息）
+ */
+function handleStreamError(error, retryable, retryText, userMsg, aiMsg, requestId) {
+    const hasPartial = aiMsg.content.trim().length > 0
+    aiMsg.typing = false
+
+    if (hasPartial) {
+        // 已有部分回复 → 保留气泡，只追加错误行，避免"已说的话蒸发"
+        aiMsg.error = error
+        aiMsg.retryable = retryable
+        // 重试所需：本轮的用户消息 id / 原文 / 请求 id
+        aiMsg.retryUserMsgId = userMsg.id
+        aiMsg.retryText = retryText
+        aiMsg.requestId = requestId
+    } else {
+        // 无任何已流出内容 → 移除占位气泡，改用独立错误消息。
+        // 用户消息保留：后端已入库，删掉会导致刷新后消息"复活"
+        removeMessage(aiMsg.id)
+        addErrorMessage(error)
+    }
+
+    chat.isProcessing = false
+    chat.chatActive = false
+}
+
+/** 重试：移除本轮失败的两条消息后原样重发 */
+export function retryFailed(userMsgId, aiMsgId, retryText, requestId) {
+    removeMessage(userMsgId)
+    removeMessage(aiMsgId)
+    send(retryText, requestId)
+}
+
+/* ===== 加载历史 ===== */
+
+export async function loadHistory() {
+    const history = await API.getHistory()
+    chat.messages = []
+    if (history === null) {
+        // 历史加载失败 ≠ 空历史：提示用户，而不是假装"从没聊过"
+        addSystemMessage('⚠️ 历史记录加载失败（请检查后端连接）')
+        return
+    }
+    for (const msg of history) {
+        if (msg.role === 'user') {
+            addMessage({ role: 'user', content: msg.content })
+        } else if (msg.role === 'assistant') {
+            // hasVoice：为历史 AI 消息提供语音重播按钮
+            const m = addMessage({ role: 'ai', content: msg.content, hasVoice: true })
+            if (msg.image_path) m.imagePath = msg.image_path
+        }
+    }
+}
+
+/* ===== 清空对话 ===== */
+
+/**
+ * 清空对话（带自绘确认弹窗）。
+ * 原生 confirm 在 Electron 中为同步模态对话框，关闭后常导致窗口失焦、
+ * 输入框无法用鼠标定位光标；改为网页弹窗可避免该问题。
+ */
+export async function confirmClearHistory() {
+    const ok = await confirmBox('清空所有对话？', '此操作将删除全部聊天记录，且无法恢复。')
+    if (!ok) return
+    await API.clearHistory()
+    chat.messages = []
+    addSystemMessage('对话已清空')
+    // 清空后把焦点还给输入框，方便直接输入下一条消息
+    document.getElementById('message-input')?.focus()
+}
+
+/* ===== TTS：LRU 缓存 + 播放（模块级，Audio 无需响应式）===== */
+
+const _ttsCache = new Map()
+const _TTS_CACHE_MAX = 20
+// 当前播放中的音频（非响应式：按钮状态由 msg.voicePlaying 驱动）
+let _currentAudio = null
+let _playingMsgId = null
+
+/** 为 AI 消息添加语音按钮并自动播放（done 后调用） */
+export async function playTTS(text, msg, emotion = '') {
+    msg.hasVoice = true
+    await _playTTSAudio(text, msg, emotion)
+}
+
+/** 从缓存或 API 获取音频并播放 */
+async function _playTTSAudio(text, msg, emotion = '') {
+    stopVoice()
+    setPlaying(msg, true)
+
+    // 缓存键包含 emotion，避免同一文本在不同情绪下复用错误的语音
+    const cacheKey = emotion || ''
+    const cached = _getTTSUrl(text, cacheKey)
+    if (cached) return _playFromCache(cached, msg)
+
+    // TTS 超时兜底：后端 45s 超时，前端再给一小段缓冲，避免按钮无限"停止"
+    let result = await withTimeout(API.tts(text, emotion), 50000)
+    if (!result || !result.audio) {
+        setPlaying(msg, false)
+        showToast('⚠️ 语音合成失败，请稍后重试', 'error')
+        console.warn('[TTS] 未配置或请求失败，跳过语音播放')
+        return
+    }
+
+    // 生成 blob URL 并写入有界缓存，确保重播使用相同语音且不撑爆内存
+    const url = _ttsUrl(result)
+    _putTTS(text, cacheKey, url)
+    _playFromCache(url, msg)
+}
+
+/** base64 + format → blob URL */
+function _ttsUrl({ audio: audioB64, format }) {
+    const mime = _audioMime(format || 'mp3')
+    const bytes = atob(audioB64)
+    const buf = new Uint8Array(bytes.length)
+    for (let i = 0; i < bytes.length; i++) buf[i] = bytes.charCodeAt(i)
+    return URL.createObjectURL(new Blob([buf], { type: mime }))
+}
+
+/** 读取缓存（LRU，命中时刷新顺序） */
+function _getTTSUrl(text, emotionKey = '') {
+    const key = text + '\n' + emotionKey
+    if (!_ttsCache.has(key)) return null
+    const url = _ttsCache.get(key)
+    _ttsCache.delete(key)
+    _ttsCache.set(key, url)
+    return url
+}
+
+/** 写入缓存，超过上限时淘汰最久未用的条目（正在播放的除外） */
+function _putTTS(text, emotionKey, url) {
+    const key = text + '\n' + emotionKey
+    if (_ttsCache.has(key)) URL.revokeObjectURL(_ttsCache.get(key))
+    _ttsCache.set(key, url)
+    while (_ttsCache.size > _TTS_CACHE_MAX) {
+        const oldest = _ttsCache.keys().next().value
+        const oldestUrl = _ttsCache.get(oldest)
+        // 正在播放的 blob URL 被 revoke 会中断未完成的加载；先跳过，
+        // 播放结束后 stopVoice/_putTTS 的后续淘汰仍会回收它
+        if (oldestUrl === _currentAudio?.src && !_currentAudio.paused) {
+            // 把它移到队尾，避免死循环阻塞其他条目的淘汰
+            _ttsCache.delete(oldest)
+            _ttsCache.set(oldest, oldestUrl)
+            break
+        }
+        URL.revokeObjectURL(oldestUrl)
+        _ttsCache.delete(oldest)
+    }
+}
+
+function setPlaying(msg, playing) {
+    if (msg) msg.voicePlaying = playing
+    if (!playing) _playingMsgId = null
+    else if (msg) _playingMsgId = msg.id
+}
+
+/** 停止当前播放并把所有消息的播放态复位 */
+export function stopVoice() {
+    if (_currentAudio && !_currentAudio.paused) _currentAudio.pause()
+    _currentAudio = null
+    if (_playingMsgId != null) {
+        const prev = chat.messages.find((m) => m.id === _playingMsgId)
+        if (prev) prev.voicePlaying = false
+        _playingMsgId = null
+    }
+}
+
+/** 从 blob URL 创建 Audio 并播放 */
+function _playFromCache(url, msg) {
+    // 只暂停旧音频，不复位播放态：调用方（_playTTSAudio）开头已经 stopVoice()
+    // 处理过上一条消息；这里若再调 stopVoice() 会把刚 setPlaying(true) 的当前
+    // 消息一起清掉，导致按钮永远不变"停止"、也无法再次点击停止
+    if (_currentAudio && !_currentAudio.paused) _currentAudio.pause()
+    const audio = new Audio(url)
+    const finish = () => {
+        setPlaying(msg, false)
+        _currentAudio = null
+    }
+    audio.onended = finish
+    audio.onerror = finish
+    audio.play().catch(finish)
+    _currentAudio = audio
+    return audio
+}
+
+/** 音频格式 → MIME 类型 */
+function _audioMime(format) {
+    const map = {
+        mp3: 'audio/mpeg',
+        wav: 'audio/wav',
+        opus: 'audio/ogg',
+        aac: 'audio/aac',
+        flac: 'audio/flac',
+        ogg: 'audio/ogg',
+    }
+    return map[format] || 'audio/mpeg'
+}
+
+/* ===== 画图 ===== */
+
+/** 打开画图对话框并加载场景列表 */
+export async function openDrawDialog() {
+    chat.drawScenes = await API.getScenes()
+    chat.drawSelectedScene = null
+    chat.drawPrompt = ''
+    chat.drawVisible = true
+}
+
+export function closeDrawDialog() {
+    chat.drawVisible = false
+    chat.drawSelectedScene = null
+}
+
+/** 发送画图请求（拍照按钮） */
+export async function sendDrawRequest() {
+    const custom = chat.drawPrompt.trim()
+    const scene = chat.drawSelectedScene // 先保存，再关闭对话框
+    closeDrawDialog()
+
+    if (scene) {
+        // 有选中场景 → 场景画图（custom 可选）
+        addUserMessage(custom || '📸 拍一张' + (scene.label || '') + '的照片')
+        await generateAndShowImage(null, scene.id, custom, scene.label)
+    } else if (custom) {
+        // 无场景但有自定义文字 → 纯自定义
+        addUserMessage(custom)
+        await generateAndShowImage(custom)
+    } else {
+        // 都没选 → 默认第一个场景（复用 openDrawDialog 已拉取的列表，失败才兜底重取）
+        let scenes = chat.drawScenes
+        if (!scenes.length) scenes = await API.getScenes()
+        if (scenes.length > 0) {
+            addUserMessage('📸 拍一张照片')
+            await generateAndShowImage(null, scenes[0].id, '', scenes[0].label)
+        } else {
+            // 场景列表加载失败（后端不可达）→ 提示而不是静默关闭
+            showToast('⚠️ 场景列表加载失败，请检查后端连接', 'error')
+        }
+    }
+}
+
+/** 生成图片并显示 */
+async function generateAndShowImage(prompt, sceneType, customPrompt, sceneLabel) {
+    chat.isProcessing = true
+
+    const aiMsg = addAIMessage('📸 正在拍照...')
+
+    // 图片请求超时兜底（120s+缓冲），避免图片接口挂起时界面无限等待
+    let result
+    if (sceneType) {
+        result = await withTimeout(API.generateSceneImage(sceneType, customPrompt || ''), 130000)
+    } else {
+        result = await withTimeout(API.generateImage(prompt), 130000)
+    }
+
+    if (result && result.image_path) {
+        aiMsg.content = sceneType ? (sceneLabel || '') + '拍了一张照片~ 📸' : '拍了一张照片给你~ 📸'
+        aiMsg.imagePath = result.image_path
+    } else {
+        aiMsg.content = '😅 照片拍失败了，请稍后重试'
+    }
+
+    // 仅当没有进行中的聊天流时才复位输入状态，避免与聊天流 onDone/onError 竞态
+    if (!chat.chatActive) chat.isProcessing = false
+}
+
+/* ===== 图片查看器 ===== */
+
+export function openImageViewer(src) {
+    chat.viewerSrc = src
+}
+
+export function closeImageViewer() {
+    chat.viewerSrc = ''
+}
+
+/* ===== 工具栏开关 ===== */
+
+export function toggleVoiceEnabled() {
+    chat.voiceEnabled = !chat.voiceEnabled
+}
+
+/* ===== AI 自动发图开关（工具栏 📷 checkbox）===== */
+
+export async function setAutoImage(wanted) {
+    const ok = await API.setAutoImage(wanted)
+    if (!ok) showToast('⚠️ 自动发图开关设置失败', 'error')
+    return ok
+}

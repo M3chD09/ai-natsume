@@ -1,0 +1,160 @@
+# AI Natsume — 配置模板
+# 复制此文件为 config.yaml 并填入你的密钥
+#
+# 所有配置项均可通过环境变量覆盖（见每行注释）
+# 配置优先级: settings.json（网页设置） > 环境变量 > .env > config.yaml > 默认值
+# 纯环境变量启动：无需 config.yaml，设置所需 NATSUME_* 环境变量即可
+
+# ============ 数据目录（开发模式） ============
+# 所有运行时数据（chat.db、settings.json、images/、logs/）统一存放在此目录。
+# 留空 → 默认 <项目根>/data；支持相对路径（基于项目根解析）或绝对路径。
+# 打包版忽略此值：固定使用系统应用数据目录
+#   （Windows %APPDATA%/AI Natsume；macOS ~/Library/Application Support/AI Natsume；
+#    Linux ~/.local/share/AI Natsume）。
+# 环境变量 NATSUME_DATA_DIR 优先级最高，任意模式（含打包版）均生效。
+data_dir: ""
+
+# ============ LLM 配置 ============
+llm:
+  # type: openai / google
+  # 环境变量: NATSUME_LLM_TYPE
+  type: openai
+  # ▼ 你的 API Key（优先读取环境变量 NATSUME_LLM_API_KEY）
+  # - openai 类型: OpenAI / DeepSeek / 可灵等兼容 OpenAI API 格式的服务商
+  # - google 类型: Google AI Studio API Key (https://aistudio.google.com/apikey)
+  # 环境变量: NATSUME_LLM_API_KEY
+  api_key: ""
+  # 环境变量: NATSUME_LLM_BASE_URL
+  base_url: "https://api.openai.com/v1" # 仅 openai 类型使用
+  # 环境变量: NATSUME_LLM_MODEL_NAME
+  model_name: "gpt-4o-mini" # openai: gpt-4o-mini / deepseek-chat 等；google: gemini-2.0-flash / gemini-2.5-pro 等
+  # 环境变量: NATSUME_LLM_MAX_TOKENS
+  max_tokens: 2048
+  # 环境变量: NATSUME_LLM_TEMPERATURE
+  temperature: 0.8
+
+# ============ 图片生成配置 ============
+image:
+  # type: openai
+  # 环境变量: NATSUME_IMAGE_TYPE
+  type: openai
+  # ▼ 你的 Image API Key（优先读取环境变量 NATSUME_IMAGE_API_KEY）
+  # 环境变量: NATSUME_IMAGE_API_KEY
+  api_key: ""
+  # 环境变量: NATSUME_IMAGE_BASE_URL
+  base_url: "https://api.openai.com/v1" # 兼容 OpenAI API 的地址
+  # 环境变量: NATSUME_IMAGE_MODEL_NAME
+  model_name: "dall-e-3" # 或 "agnes-image-2.1-flash"
+
+  # 生成模式: auto（推断） | dalle（response_format 在顶层） | agnes（response_format 在 extra_body）
+  # auto 推断规则: 显式 mode 优先；未设时 extra_body 非空或模型名含 "agnes" → agnes，否则 dalle。
+  # Agnes 模型一般无需手动设置，含 "agnes" 的模型名会自动匹配
+  # 环境变量: NATSUME_IMAGE_MODE
+  mode: "auto"
+
+  # ---- 尺寸与宽高比 ----
+  # - DALL-E 使用精确尺寸: "1024x1024"
+  # - Agnes Image 推荐档位制: "1K" / "2K" / "3K" / "4K" + ratio
+  # 环境变量: NATSUME_IMAGE_SIZE
+  size: "1024x1024"
+  # 环境变量: NATSUME_IMAGE_RATIO
+  ratio: "1:1" # 1:1 / 3:4 / 4:3 / 16:9 / 9:16 / 2:3 / 3:2 / 21:9
+
+  # ---- 输出格式 ----
+  # DALL-E: 默认 "b64_json" 或 "url"
+  # Agnes: 模型名中含 "agnes" 时自动使用 extra_body 包装，无需手动配置
+  # 环境变量: NATSUME_IMAGE_RESPONSE_FORMAT
+  response_format: "b64_json" # "b64_json" | "url"
+  # extra_body: {}                            # 其他提供者的特定参数（非 Agnes 需要时使用）
+  # 环境变量: NATSUME_IMAGE_EXTRA_BODY（JSON 格式，如 '{"foo": "bar"}'）
+
+  # 生成数量（DALL-E 支持；Agnes 文档未提及，部分提供者可能忽略）
+  # 环境变量: NATSUME_IMAGE_N
+  n: 1
+
+  # ====== 画图提示词模板文件路径 ======
+  # 角色形象描述 + 各类画图场景的 base_prompt / negative_prompt 定义在此文件中，
+  # 支持 {scene_part} 和 {custom_prompt} 两个占位符。
+  # 环境变量: NATSUME_IMAGE_PROMPT_FILE
+  prompt_file: "prompts/image/prompts.yaml"
+
+  # ====== AI 自动发图设置 ======
+  auto_image:
+    enabled: true # 全局开关。环境变量: NATSUME_IMAGE_AUTO_IMAGE_ENABLED
+    max_per_session: 5 # 本次运行期间最大触发次数（session=本次运行，重启后重置）。环境变量: NATSUME_IMAGE_AUTO_IMAGE_MAX_PER_SESSION
+    cooldown_messages: 3 # 触发后至少间隔多少轮对话才可再次触发。环境变量: NATSUME_IMAGE_AUTO_IMAGE_COOLDOWN
+
+# ============ TTS 配置 ============
+tts:
+  # type: openai — OpenAI 兼容 TTS API（如 OpenAI / 可灵 / 任意兼容 OpenAI TTS 的服务商）
+  # 环境变量: NATSUME_TTS_TYPE
+  type: openai
+
+  # OpenAI 兼容 TTS API 配置
+  # 环境变量: NATSUME_TTS_API_KEY
+  api_key: ""
+  # 环境变量: NATSUME_TTS_BASE_URL
+  base_url: "https://api.openai.com/v1"
+  # 环境变量: NATSUME_TTS_MODEL_NAME
+  model_name: "tts-1" # tts-1 / tts-1-hd
+  # 环境变量: NATSUME_TTS_VOICE
+  voice: "alloy" # 默认语音（无情感时使用）
+  # 环境变量: NATSUME_TTS_SPEED
+  speed: 1.0
+  # 环境变量: NATSUME_TTS_RESPONSE_FORMAT
+  # response_format: "mp3" # mp3 / opus / aac / flac / wav；默认留空("")由服务端按返回内容自动检测格式
+
+  # emotion → voice 映射（可选）
+  # 当 LLM 通过 set_expression 工具选择情感时，自动使用对应的 voice 参数合成语音。
+  # 未映射或未选择情感时使用默认 voice。
+  # 请根据你的 TTS 服务实际支持的 voice 值配置。
+  voice_map:
+    heart-eyes: "alloy" # 爱心眼
+    star-eyes: "nova" # 星星眼
+    darkened: "echo" # 黑化
+    loading: "shimmer" # 加载中
+    giggling: "fable" # 激动
+    tongue: "alloy" # 吐舌头
+
+# ============ 日志配置 ============
+logging:
+  # 环境变量: NATSUME_LOG_LEVEL
+  level: "INFO" # DEBUG / INFO / WARNING / ERROR
+  # 环境变量: NATSUME_LOG_FILE
+  log_file: true # 是否同时写入日志文件（按启动时间戳命名，位于 <数据目录>/logs/）
+  # 环境变量: NATSUME_LOG_LLM_REQUEST
+  llm_request: false # 默认不记录用户消息/提示词；需要排查时再临时开启
+  # 环境变量: NATSUME_LOG_LLM_RESPONSE
+  llm_response: true # 记录 LLM 响应详情（TTFT / 完成统计）
+
+# ============ 服务器配置 ============
+server:
+  # 环境变量: NATSUME_SERVER_HOST
+  host: "127.0.0.1"
+  # 环境变量: NATSUME_SERVER_PORT
+  port: 8766
+  # 环境变量: NATSUME_SERVER_STATIC_DIR（Vite 构建产物，需先 npm run build）
+  static_dir: "./dist/frontend"
+  # 非 loopback 监听时必填；本机桌宠默认无需认证
+  # 环境变量: NATSUME_SERVER_AUTH_TOKEN
+  auth_token: ""
+
+# ============ 长期记忆配置 ============
+memory:
+  # 记忆系统总开关。环境变量: NATSUME_MEMORY_ENABLED
+  enabled: true
+  # 检索实现：keyword（LIKE 子串匹配，零依赖）
+  # 环境变量: NATSUME_MEMORY_RETRIEVAL
+  retrieval: "keyword"
+  # 每轮注入上下文的最大记忆条数。环境变量: NATSUME_MEMORY_MAX_CONTEXT
+  max_context_memories: 8
+  # 不依赖当前消息的「核心记忆」兜底条数（重要度 × 新鲜度最高者）。环境变量: NATSUME_MEMORY_CORE
+  core_memories: 3
+  # 每隔 N 轮对话做一次后台批量记忆提取。环境变量: NATSUME_MEMORY_EXTRACT_EVERY
+  extract_every_n_turns: 10
+  # 历史超过该条数时开始滚动摘要。环境变量: NATSUME_MEMORY_SUMMARY_TRIGGER
+  summary_trigger_messages: 30
+  # 滚动摘要时保留最近 N 条原始消息不压缩。环境变量: NATSUME_MEMORY_SUMMARY_KEEP_RECENT
+  summary_keep_recent: 15
+  # 记忆条数上限，超过时按重要度（次按新鲜度）淘汰最旧的；0 或负值不限制。环境变量: NATSUME_MEMORY_MAX
+  max_memories: 200

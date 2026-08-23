@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>AI Natsume — 四季夏目</title>
+        <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+
+        <!-- Live2D Cubism Core (早于 PixiJS 加载) -->
+        <script src="/assets/live2d/live2dcubismcore.min.js"></script>
+        <!-- PixiJS 7 -->
+        <script src="/assets/live2d/pixi.min.js"></script>
+        <!-- process.env 补丁：vendored pixi-live2d-display.min.js 裸引用
+             process.env.NODE_ENV（pixi/cubismcore 用 typeof 安全探测，不需要它） -->
+        <script>
+            window.process = { env: { NODE_ENV: 'production' } }
+        </script>
+        <!-- pixi-live2d-display (Cubism 4) -->
+        <script src="/assets/live2d/pixi-live2d-display.min.js"></script>
+
+        <!-- 全局样式由 src/main.js 引入 css/style.css -->
+    </head>
+    <body>
+        <!-- Vue 挂载点：UI 结构见 frontend/src/ 组件树 -->
+        <div id="app"></div>
+
+        <!-- JS 入口（ES module，Vite 打包） -->
+        <script type="module" src="/src/main.js"></script>
+    </body>
+</html>

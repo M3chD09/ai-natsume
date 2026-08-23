@@ -1,0 +1,16 @@
+{
+    "Type": "Live2D Expression",
+    "IsModelCustomizationExpression": false,
+    "Parameters": [
+        {
+            "Id": "nomouth",
+            "Value": 1.0,
+            "Blend": "Add"
+        },
+        {
+            "Id": "Black",
+            "Value": 1.0,
+            "Blend": "Add"
+        }
+    ]
+}

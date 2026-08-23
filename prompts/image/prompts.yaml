@@ -1,0 +1,36 @@
+# 画图提示词模板
+#
+# base_prompt: 统一正向模板，所有场景共用
+# negative_prompt: 统一负向模板，所有场景共用
+# triggers: 每个场景只需写 scene_part（场景+着装描述）
+#
+# 占位符:
+#   {scene_part}    → 从 triggers 中对应场景的 scene_part 字段
+#   {custom_prompt} → LLM 工具调用传入的可选自定义描述（为空时自动消隐）
+
+base_prompt: "masterpiece, best quality, (shiki natsume:1.2), 1girl, solo, long black hair, (yellow eyes:1.1), (cold expression:0.5), {scene_part}{custom_prompt}, detailed face, detailed eyes, cinematic lighting, beautiful detailed background, (atmosphere:0.8)"
+negative_prompt: "lowres, bad anatomy, bad hands, text, error, extra fingers, missing fingers, blurry, jpeg artifacts, watermark, signature, bad proportions, monochrome"
+
+triggers:
+  school:
+    enabled: true
+    label: "🏫 校园"
+    scene_part: "school uniform, white sailor blouse, navy blue pleated skirt, red ribbon, standing in school campus, cherry blossom trees, sunlight filtering through leaves"
+    variations:
+      - "slight smile, looking at viewer"
+      - "looking away, cherry blossoms falling, thoughtful expression"
+      - "walking on campus path, books in hand, calm atmosphere"
+      - "sitting under a tree, reading a book, peaceful"
+      - "standing by the school gate, waiting, soft sunlight"
+      - "holding a cherry blossom petal in hand, gentle smile"
+  cafe:
+    enabled: true
+    label: "☕ 咖啡馆"
+    scene_part: "café apron over white shirt, black pants, behind wooden counter, holding coffee cup, warm café interior, soft warm lighting"
+    variations:
+      - "pouring coffee, concentrated expression, steam rising"
+      - "wiping the counter, looking up with a gentle smile"
+      - "standing by the window, holding a tray, warm light"
+      - "arranging coffee beans on the shelf, focused"
+      - "leaning on the counter, resting, soft ambiance"
+      - "handing a cup to customer, polite smile, interaction"
