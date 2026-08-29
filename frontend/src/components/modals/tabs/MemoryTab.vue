@@ -10,10 +10,13 @@ import {
     deleteMemory,
     clearMemories,
     resetMemorySummary,
+    exportMemories,
+    importMemories,
 } from '../../../stores/settings.js'
 import CheckboxField from '../../fields/CheckboxField.vue'
 import SelectField from '../../fields/SelectField.vue'
 import NumberField from '../../fields/NumberField.vue'
+import AdvancedSection from '../../fields/AdvancedSection.vue'
 
 const { form, restartRequired } = useSettingsForm()
 
@@ -52,80 +55,91 @@ async function saveEdit() {
     await updateMemory(editingId.value, { content, kind: editKind.value })
     editingId.value = null
 }
+
+// ---- 导入导出 ----
+function onImportFile(e) {
+    const file = e.target.files?.[0]
+    importMemories(file)
+    // 允许再次选择同一文件
+    e.target.value = ''
+}
 </script>
 
 <template>
     <div>
-        <!-- 配置区（保存后即时生效；切换检索方式会重建记忆服务） -->
+        <!-- 配置区（保存后即时生效；基础项 + 高级折叠） -->
         <div class="settings-section" style="margin-top: 0; border-top: none; padding-top: 0">
             <div class="settings-section-title">⚙️ 记忆配置</div>
             <CheckboxField
                 v-model="form.memory.enabled"
                 label="启用记忆系统"
-                help="NATSUME_MEMORY_ENABLED — 保存后即时生效。关闭后不再注入记忆、也不提取"
+                help="保存后即时生效。开启后角色会记住重要信息，并在长对话中延续上下文"
                 :restart-required="restartRequired('memory.enabled')"
             />
-            <SelectField
-                v-model="form.memory.retrieval"
-                label="检索方式"
-                :options="['keyword']"
-                help="NATSUME_MEMORY_RETRIEVAL — 当前仅 keyword（LIKE 子串，零依赖）；未来支持 embedding（语义检索）"
-                :restart-required="restartRequired('memory.retrieval')"
-            />
-            <NumberField
-                v-model="form.memory.max_context_memories"
-                label="注入上限"
-                :min="1"
-                :max="50"
-                :step="1"
-                help="NATSUME_MEMORY_MAX_CONTEXT — 每轮注入上下文的记忆条数上限"
-                :restart-required="restartRequired('memory.max_context_memories')"
-            />
-            <NumberField
-                v-model="form.memory.core_memories"
-                label="核心记忆数"
-                :min="0"
-                :max="20"
-                :step="1"
-                help="NATSUME_MEMORY_CORE — 不依赖当前消息的兜底核心记忆条数"
-                :restart-required="restartRequired('memory.core_memories')"
-            />
-            <NumberField
-                v-model="form.memory.extract_every_n_turns"
-                label="提取间隔（轮）"
-                :min="1"
-                :max="100"
-                :step="1"
-                help="NATSUME_MEMORY_EXTRACT_EVERY — 每隔 N 轮对话做一次后台批量记忆提取"
-                :restart-required="restartRequired('memory.extract_every_n_turns')"
-            />
-            <NumberField
-                v-model="form.memory.summary_trigger_messages"
-                label="摘要触发条数"
-                :min="5"
-                :max="500"
-                :step="1"
-                help="NATSUME_MEMORY_SUMMARY_TRIGGER — 历史超过该条数时开始滚动摘要"
-                :restart-required="restartRequired('memory.summary_trigger_messages')"
-            />
-            <NumberField
-                v-model="form.memory.summary_keep_recent"
-                label="摘要保留近期"
-                :min="1"
-                :max="100"
-                :step="1"
-                help="NATSUME_MEMORY_SUMMARY_KEEP_RECENT — 滚动摘要时保留最近 N 条原始消息不压缩"
-                :restart-required="restartRequired('memory.summary_keep_recent')"
-            />
-            <NumberField
-                v-model="form.memory.max_memories"
-                label="记忆上限"
-                :min="0"
-                :max="10000"
-                :step="100"
-                help="NATSUME_MEMORY_MAX — 记忆条数上限，超过时按重要度（次按新鲜度）淘汰最旧的；0 表示不限制"
-                :restart-required="restartRequired('memory.max_memories')"
-            />
+
+            <AdvancedSection>
+                <SelectField
+                    v-model="form.memory.retrieval"
+                    label="检索方式"
+                    :options="['keyword']"
+                    help="NATSUME_MEMORY_RETRIEVAL — 当前仅 keyword；未来支持语义检索"
+                    :restart-required="restartRequired('memory.retrieval')"
+                />
+                <NumberField
+                    v-model="form.memory.max_context_memories"
+                    label="注入上限"
+                    :min="1"
+                    :max="50"
+                    :step="1"
+                    help="NATSUME_MEMORY_MAX_CONTEXT — 每轮注入上下文的记忆条数上限"
+                    :restart-required="restartRequired('memory.max_context_memories')"
+                />
+                <NumberField
+                    v-model="form.memory.core_memories"
+                    label="核心记忆数"
+                    :min="0"
+                    :max="20"
+                    :step="1"
+                    help="NATSUME_MEMORY_CORE — 不依赖当前消息的兜底核心记忆条数"
+                    :restart-required="restartRequired('memory.core_memories')"
+                />
+                <NumberField
+                    v-model="form.memory.extract_every_n_turns"
+                    label="提取间隔（轮）"
+                    :min="1"
+                    :max="100"
+                    :step="1"
+                    help="NATSUME_MEMORY_EXTRACT_EVERY — 每隔 N 轮对话做一次后台批量记忆提取"
+                    :restart-required="restartRequired('memory.extract_every_n_turns')"
+                />
+                <NumberField
+                    v-model="form.memory.summary_trigger_messages"
+                    label="摘要触发条数"
+                    :min="5"
+                    :max="500"
+                    :step="1"
+                    help="NATSUME_MEMORY_SUMMARY_TRIGGER — 历史超过该条数时开始滚动摘要"
+                    :restart-required="restartRequired('memory.summary_trigger_messages')"
+                />
+                <NumberField
+                    v-model="form.memory.summary_keep_recent"
+                    label="摘要保留近期"
+                    :min="1"
+                    :max="100"
+                    :step="1"
+                    help="NATSUME_MEMORY_SUMMARY_KEEP_RECENT — 滚动摘要时保留最近 N 条原始消息不压缩"
+                    :restart-required="restartRequired('memory.summary_keep_recent')"
+                />
+                <NumberField
+                    v-model="form.memory.max_memories"
+                    label="记忆上限"
+                    :min="0"
+                    :max="10000"
+                    :step="100"
+                    help="NATSUME_MEMORY_MAX — 超过时按重要度（次按新鲜度）淘汰最旧的；0 表示不限制"
+                    :restart-required="restartRequired('memory.max_memories')"
+                />
+            </AdvancedSection>
         </div>
 
         <!-- 新增区 -->
@@ -171,6 +185,23 @@ async function saveEdit() {
         <!-- 清空 -->
         <div v-if="settings.memories && settings.memories.length > 0" class="memory-footer">
             <button type="button" class="settings-restore-btn" @click="clearMemories()">🗑 清空全部记忆</button>
+        </div>
+
+        <!-- 备份：导出 / 导入 -->
+        <div class="settings-section">
+            <div class="settings-section-title">💾 备份</div>
+            <div class="memory-io-row">
+                <button type="button" class="settings-fetch-btn" @click="exportMemories()">📤 导出记忆</button>
+                <button type="button" class="settings-fetch-btn" @click="$refs.importFile.click()">📥 导入记忆</button>
+                <input
+                    ref="importFile"
+                    type="file"
+                    accept=".json,application/json"
+                    style="display: none"
+                    @change="onImportFile"
+                />
+            </div>
+            <div class="settings-help">导出为 JSON 备份文件；导入按内容去重合并，不会覆盖已有记忆。</div>
         </div>
 
         <!-- 会话摘要 -->

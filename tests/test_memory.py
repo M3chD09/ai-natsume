@@ -353,6 +353,20 @@ class TestMemoryService:
         contents = {m.content for m in await svc.list_memories()}
         assert contents == {"高重要度", "中重要度"}
 
+    async def test_remember_prune_false_defers_pruning(self, service_factory) -> None:
+        """批量导入路径：prune=False 时暂不清理，统一 prune() 后才淘汰"""
+        db, store, make = service_factory
+        svc = make(MemoryConfig(enabled=True, max_memories=2))
+
+        for i in range(4):
+            await svc.remember(f"记忆{i}", "fact", 0.1 + i * 0.1, prune=False)
+        assert len(await svc.list_memories()) == 4  # 未清理
+
+        pruned = await svc.prune()
+        assert pruned == 2
+        contents = {m.content for m in await svc.list_memories()}
+        assert contents == {"记忆2", "记忆3"}  # 保留重要度最高的 2 条
+
     async def test_extract_prunes_over_cap(self, service_factory) -> None:
         db, store, make = service_factory
         await db.save_message("user", "我叫小明，喜欢喝咖啡和吃寿司")

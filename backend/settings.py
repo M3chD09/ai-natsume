@@ -32,6 +32,16 @@ _RESTART_REQUIRED_KEYS = {
     "logging.log_file",
 }
 
+# 需重启字段的中文展示标签（随 GET /api/settings 下发，前端不再硬编码副本）
+_RESTART_LABELS = {
+    "server.host": "监听地址",
+    "server.port": "端口",
+    "server.static_dir": "前端目录",
+    "server.auth_token": "访问令牌",
+    "logging.level": "日志级别",
+    "logging.log_file": "日志文件",
+}
+
 # 敏感字段（存入操作系统凭据存储，API 返回时仅显示部分字符）
 _SENSITIVE_KEYS = {
     "llm.api_key",
@@ -224,6 +234,7 @@ def get_settings() -> dict[str, Any]:
     return {
         "config": config_data,
         "restart_required": list(_RESTART_REQUIRED_KEYS),
+        "restart_labels": _RESTART_LABELS,
         "sensitive_fields": sensitive,
     }
 

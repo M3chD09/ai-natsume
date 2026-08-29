@@ -63,6 +63,39 @@ class TestConversations:
         await db.clear_history()
         assert await db.get_history() == []
 
+    async def test_recall_last_user_message(self, db):
+        """撤回：删除最后一条 user 消息；最后一条是 assistant 时不删"""
+        await db.save_message("user", "旧消息")
+        await db.save_message("assistant", "旧回复")
+        # 最后一条是 assistant → 不删除
+        assert await db.delete_last_message_if_user() is False
+        assert len(await db.get_history()) == 2
+        # 追加一条 user → 删除它
+        await db.save_message("user", "撤回我")
+        assert await db.delete_last_message_if_user() is True
+        history = await db.get_history()
+        assert len(history) == 2
+        assert history[-1]["content"] == "旧回复"
+        # 空表 → 不删除、不报错
+        await db.clear_history()
+        assert await db.delete_last_message_if_user() is False
+
+    async def test_delete_messages_after(self, db):
+        """客户端中止回滚：只删除 mark 之后落库的消息（user + 已保存的 assistant）"""
+        await db.save_message("user", "上一轮")
+        await db.save_message("assistant", "上一轮回复")
+        mark_id = await db.max_message_id()
+        # 本轮落库 user，且 reply 已在客户端中止前保存
+        await db.save_message("user", "本轮")
+        await db.save_message("assistant", "孤儿回复")
+        rolled = await db.delete_messages_after(mark_id)
+        assert rolled == 2
+        history = await db.get_history()
+        assert len(history) == 2
+        assert history[-1]["content"] == "上一轮回复"
+        # mark 之后无消息 → 删除 0 条不报错
+        assert await db.delete_messages_after(mark_id) == 0
+
 
 class TestSettingsTable:
     async def test_set_and_get(self, db):

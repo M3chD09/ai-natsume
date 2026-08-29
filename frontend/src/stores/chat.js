@@ -67,6 +67,47 @@ export function removeMessage(id) {
 
 /* ===== 发送与流式接收 ===== */
 
+// 当前流式请求的句柄（停止生成用）；流结束/出错/手动停止后置空
+let chatAbort = null
+// 流式中的本轮消息引用（停止/撤回时收尾用）：{ user, ai, text }
+let streamingTurn = null
+
+/**
+ * 停止并撤回：中止 SSE 流，删除本轮用户消息与 AI 气泡，把原文还原到输入框。
+ * abort 触发 AbortError，api.js 的 catch 静默退出（不走 onError），收尾在此手动完成。
+ * 后端已入库的用户消息通过 recall 端点删除，否则刷新后会"复活"。
+ */
+export function stopGeneration() {
+    // 仅聊天流可撤回：绘图（isProcessing）期间 streamingTurn 为空，
+    // 走到这里会误删上一轮已入库的用户消息
+    if (!chat.chatActive) return
+    const turn = streamingTurn
+    const inputArea = document.getElementById('message-input')
+
+    chatAbort?.abort()
+    chatAbort = null
+    streamingTurn = null
+
+    // 还原输入框内容与高度
+    if (inputArea && turn) {
+        inputArea.value = turn.text
+        inputArea.dispatchEvent(new Event('input'))
+    }
+
+    // 删除本轮两条气泡
+    if (turn) {
+        removeMessage(turn.user.id)
+        removeMessage(turn.ai.id)
+    }
+
+    chat.isProcessing = false
+    chat.chatActive = false
+    Live2DRenderer.setExpression('default')
+
+    // 删除后端已入库的用户消息（异步，不阻塞界面收尾）
+    API.recallLastMessage()
+}
+
 /**
  * 发送消息（可传 text 覆盖输入框内容，供"重试"复用）
  * @param {string} [text]
@@ -89,11 +130,12 @@ export function send(text, requestId = '') {
     Live2DRenderer.setExpression('loading')
 
     const aiMsg = addAIMessage('', true)
+    streamingTurn = { user: userMsg, ai: aiMsg, text: content }
 
     // 本次对话中 AI 触发的 emotion，用于随 TTS 请求选择 voice
     let currentEmotion = null
 
-    API.chatStream(
+    chatAbort = API.chatStream(
         content,
         {
             onChunk: (chunk) => {
@@ -119,6 +161,8 @@ export function send(text, requestId = '') {
                 aiMsg.typing = false
                 chat.isProcessing = false
                 chat.chatActive = false
+                streamingTurn = null
+                chatAbort = null
                 // 结束加载菊花：LLM 本轮主动设置的表情优先，否则回默认
                 Live2DRenderer.setExpression(currentEmotion || 'default')
 
@@ -158,6 +202,8 @@ function handleStreamError(error, retryable, retryText, userMsg, aiMsg, requestI
 
     chat.isProcessing = false
     chat.chatActive = false
+    streamingTurn = null
+    chatAbort = null
     Live2DRenderer.setExpression('default')
 }
 

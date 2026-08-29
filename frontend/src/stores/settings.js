@@ -20,12 +20,16 @@ export const SETTINGS_TABS = [
     { id: 'memory', label: '🧠 记忆' },
 ]
 
+// （需重启字段的中文标签由后端随 GET /api/settings 下发，存于 settings.restartLabels）
+
 export const settings = reactive({
     visible: false,
     activeTab: 'llm',
     // 后端原始配置（保存时的合并基准，保留未在表单中展示的字段）
     currentData: {},
     restartRequired: [],
+    // 需重启字段的中文标签（key → label，后端单一数据源；缺失时回退显示原 key）
+    restartLabels: {},
     // 编辑副本：open() 时 JSON 深拷贝 currentData（structuredClone 对 Proxy 抛
     // DataCloneError，见下方 deepClone），所有字段 v-model 直绑。
     // 所有 tab 同时挂载（v-show 切换），切 tab 天然不丢修改。
@@ -69,6 +73,7 @@ export async function openSettings() {
     }
     settings.currentData = deepMerge(skeleton, data.config || {})
     settings.restartRequired = data.restart_required || []
+    settings.restartLabels = data.restart_labels || {}
     settings.form = deepClone(settings.currentData)
     settings.formVersion++
 }
@@ -117,7 +122,9 @@ export async function saveSettings() {
             if (result.warning) {
                 showToast('⚠️ ' + result.warning)
             } else if (result.restart_required && result.restart_required.length > 0) {
-                showToast(`🔄 需重启: ${result.restart_required.join(', ')}`)
+                // 展示中文标签而非配置 key（如"端口"而非 "server.port"）
+                const labels = result.restart_required.map((k) => settings.restartLabels[k] || k)
+                showToast(`🔄 以下设置需重启应用后生效: ${labels.join('、')}`)
             }
         } else {
             showToast('❌ 保存失败')
@@ -175,4 +182,22 @@ export async function resetMemorySummary() {
     const ok = await API.resetMemorySummary()
     showToast(ok ? '✅ 摘要已重置' : '❌ 重置失败')
     if (ok) await loadMemoryTab()
+}
+
+/* ===== 记忆导入导出 ===== */
+
+export async function exportMemories() {
+    const ok = await API.exportMemories()
+    showToast(ok ? '✅ 已导出记忆文件' : '❌ 导出失败')
+}
+
+export async function importMemories(file) {
+    if (!file) return
+    const result = await API.importMemories(file)
+    if (!result) {
+        showToast('❌ 导入失败：文件格式无效或后端不可达')
+        return
+    }
+    showToast(`✅ 已导入 ${result.imported} 条记忆${result.skipped > 0 ? `，跳过 ${result.skipped} 条` : ''}`)
+    await loadMemoryTab()
 }

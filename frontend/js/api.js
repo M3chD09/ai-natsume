@@ -210,6 +210,11 @@ export const API = {
         }).then((data) => data !== false && !!data)
     },
 
+    /** 撤回最后一条未完成轮次的用户消息（停止生成时调用，避免刷新后复活） */
+    recallLastMessage() {
+        return this._boolRequest('POST', '/api/history/recall', undefined, '撤回消息失败')
+    },
+
     /** 获取长期记忆列表 */
     getMemories(limit = 100) {
         return this._request('GET', `/api/memories?limit=${limit}`, {
@@ -253,6 +258,44 @@ export const API = {
     /** 重置会话摘要 */
     resetMemorySummary() {
         return this._boolRequest('POST', '/api/memories/summary/reset', undefined, '重置会话摘要失败')
+    },
+
+    /** 导出全部记忆为 JSON 并触发浏览器下载；成功返回 true */
+    async exportMemories() {
+        try {
+            const resp = await fetch(`${this.BASE}/api/memories/export`)
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+            const blob = await resp.blob()
+            const url = URL.createObjectURL(blob)
+            const a = document.createElement('a')
+            a.href = url
+            a.download = 'ai-natsume-memories.json'
+            a.click()
+            // 延迟回收：click 后立即 revoke 可能发生在下载开始读取 blob 之前，
+            // 导致部分浏览器下载 0 字节文件
+            setTimeout(() => URL.revokeObjectURL(url), 10_000)
+            return true
+        } catch (e) {
+            console.error('导出记忆失败:', e)
+            return false
+        }
+    },
+
+    /** 导入记忆 JSON 文件（File 对象），返回 { imported, skipped } 或 null */
+    async importMemories(file) {
+        try {
+            const data = JSON.parse(await file.text())
+            return await this._request('POST', '/api/memories/import', {
+                body: data,
+                onError: (e) => {
+                    console.error('导入记忆失败:', e)
+                    return null
+                },
+            })
+        } catch (e) {
+            console.error('读取导入文件失败:', e)
+            return null
+        }
     },
 
     /** 成功返回 true、失败 toast 式返回 false 的布尔型请求助手 */

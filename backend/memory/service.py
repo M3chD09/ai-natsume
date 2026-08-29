@@ -108,8 +108,14 @@ class MemoryService:
 
     # ========== 写路径：工具触发 + 周期批量 ==========
 
-    async def remember(self, content: str, kind: str = "fact", importance: float = 0.5) -> Memory:
-        """工具触发写入（remember 工具 / 手动添加共用入口）"""
+    async def remember(
+        self, content: str, kind: str = "fact", importance: float = 0.5, *, prune: bool = True
+    ) -> Memory:
+        """工具触发写入（remember 工具 / 手动添加共用入口）
+
+        批量写入（如导入备份）传 prune=False，结束后统一调用 self.prune()，
+        避免每条都跑一次整表扫描。
+        """
         if kind not in ("fact", "episode"):
             kind = "fact"
         try:
@@ -117,8 +123,13 @@ class MemoryService:
         except (TypeError, ValueError):
             importance = 0.5
         saved = await self._store.upsert(content, kind, importance)
-        await self._store.prune(self._cfg.max_memories)
+        if prune:
+            await self._store.prune(self._cfg.max_memories)
         return saved
+
+    async def prune(self) -> int:
+        """按配置上限清理超量记忆（批量写入后统一调用）"""
+        return await self._store.prune(self._cfg.max_memories)
 
     async def maybe_extract(self) -> None:
         """周期批量提取 + 滚动摘要（后台任务，幂等、吞异常）

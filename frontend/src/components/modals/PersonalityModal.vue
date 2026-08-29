@@ -2,8 +2,9 @@
 /** 系统提示词设定弹窗 */
 import { reactive, ref, watch } from 'vue'
 import { API } from '../../../js/api.js'
+import { showToast } from '../../../js/toast.js'
 import { addSystemMessage, chat } from '../../stores/chat.js'
-import { personalityVisible } from '../../stores/ui.js'
+import { personalityVisible, confirmBox } from '../../stores/ui.js'
 
 const visible = ref(false)
 const modeData = ref(null)
@@ -48,14 +49,29 @@ async function save() {
     const d = modeData.value || {}
     const newParen = paren.value ? 'on' : 'off'
     const newStage = stage.value || 'new_lovers'
-    await API.setSystemPromptMode(selectedMode.value, newParen, newStage)
-    visible.value = false
 
     // 仅当配置真正发生变更时才清空记录并提示，避免误触清空
     const changed = selectedMode.value !== prev.mode || newParen !== prev.paren || newStage !== prev.stage
-    if (!changed) return
+    if (!changed) {
+        visible.value = false
+        return
+    }
 
-    await API.clearHistory()
+    // 清空聊天记录是破坏性操作：先确认，取消则不保存（弹窗保持打开，选项可改回）
+    const ok = await confirmBox('切换个性设定', '切换会清空当前全部聊天记录（记忆不受影响），确定继续吗？')
+    if (!ok) return
+
+    if (!(await API.setSystemPromptMode(selectedMode.value, newParen, newStage))) {
+        showToast('❌ 保存系统提示词失败，未清空聊天记录', 'error')
+        return
+    }
+    visible.value = false
+
+    // 服务端历史清空失败时本地也不清：两边不一致会导致刷新后旧历史"复活"
+    if (!(await API.clearHistory())) {
+        showToast('⚠️ 提示词已切换，但清空聊天记录失败，请重试', 'error')
+        return
+    }
     chat.messages = []
     const label = `${d.labels?.[selectedMode.value] || selectedMode.value} · ${d.stage_labels?.[newStage] || newStage} · 括号描写${d.paren_labels?.[newParen] || newParen}`
     addSystemMessage(`系统提示词已切换为「${label}」，开始新的对话 ✨`)

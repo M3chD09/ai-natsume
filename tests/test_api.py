@@ -19,6 +19,10 @@ from backend.config import config
 from backend.database import Database
 from backend.image import storage
 from backend.main import AppContext, app, get_context
+from backend.memory.extractor import MemoryExtractor
+from backend.memory.retriever import KeywordRetriever
+from backend.memory.service import MemoryService
+from backend.memory.store import MemoryStore
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -244,3 +248,83 @@ class TestAuthEndToEnd:
         client = _new_client(ctx)
         resp = client.get("/api/history")
         assert resp.status_code == 200
+
+
+class TestMemoryImportExport:
+    """记忆导入导出端点（ctx.memory 由测试自行装配）"""
+
+    @pytest.fixture
+    def memory_ctx(self, ctx):
+        """在基础 ctx 上装配 MemoryService（enabled，指向同一 db）"""
+        from backend.config import MemoryConfig
+
+        cfg = MemoryConfig(enabled=True)
+        store = MemoryStore(ctx.db)
+        ctx.memory = MemoryService(cfg, store, KeywordRetriever(store), MemoryExtractor(None, lambda f: ""), ctx.db)
+        asyncio.run(ctx.memory.init())
+        return ctx
+
+    def test_export_empty(self, memory_ctx):
+        client = _new_client(memory_ctx)
+        resp = client.get("/api/memories/export")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["version"] == 1
+        assert data["memories"] == []
+
+    def test_export_roundtrip(self, memory_ctx):
+        asyncio.run(memory_ctx.memory.remember("用户喜欢喝咖啡", "fact", 0.9))
+        asyncio.run(memory_ctx.memory.remember("一起看了烟花", "episode", 0.7))
+        client = _new_client(memory_ctx)
+        data = client.get("/api/memories/export").json()
+        assert len(data["memories"]) == 2
+        assert {m["content"] for m in data["memories"]} == {"用户喜欢喝咖啡", "一起看了烟花"}
+        assert all(m["kind"] in ("fact", "episode") for m in data["memories"])
+
+    def test_import_merges_and_dedups(self, memory_ctx):
+        asyncio.run(memory_ctx.memory.remember("用户喜欢喝咖啡", "fact", 0.5))
+        client = _new_client(memory_ctx)
+        payload = {
+            "version": 1,
+            "memories": [
+                {"content": "用户喜欢喝咖啡", "kind": "fact", "importance": 0.9},  # 已存在 → 去重
+                {"content": "用户养了一只猫", "kind": "fact", "importance": 0.6},  # 新增
+            ],
+        }
+        resp = client.post("/api/memories/import", json=payload)
+        assert resp.status_code == 200
+        result = resp.json()
+        assert result["imported"] == 2  # remember 对重复 content 取较大重要度并计数
+        memories = client.get("/api/memories").json()["memories"]
+        assert len(memories) == 2
+        by_content = {m["content"]: m for m in memories}
+        assert by_content["用户喜欢喝咖啡"]["importance"] == 0.9  # 取较大重要度
+
+    def test_import_skips_invalid(self, memory_ctx):
+        client = _new_client(memory_ctx)
+        payload = {
+            "version": 1,
+            "memories": [
+                {"content": "有效记忆", "kind": "fact", "importance": 0.5},
+                {"content": "   ", "kind": "fact", "importance": 0.5},  # 空白串通过 pydantic 校验
+            ],
+        }
+        resp = client.post("/api/memories/import", json=payload)
+        # remember 内部 strip 后拒绝空白内容 → ValueError 跳过，不中断整体导入
+        assert resp.status_code == 200
+        result = resp.json()
+        assert result["imported"] == 1
+        assert result["skipped"] == 1
+
+    def test_import_rejects_bad_version(self, memory_ctx):
+        client = _new_client(memory_ctx)
+        resp = client.post("/api/memories/import", json={"version": 99, "memories": []})
+        assert resp.status_code == 422
+
+    def test_import_rejects_bad_kind(self, memory_ctx):
+        client = _new_client(memory_ctx)
+        resp = client.post(
+            "/api/memories/import",
+            json={"version": 1, "memories": [{"content": "x", "kind": "bogus", "importance": 0.5}]},
+        )
+        assert resp.status_code == 422

@@ -81,6 +81,30 @@ class Database:
         await self.conn.execute("DELETE FROM conversations")
         await self.conn.commit()
 
+    async def delete_last_message_if_user(self) -> bool:
+        """删除最后一条消息，仅当其角色为 user 时（撤回场景）。
+
+        聊天请求被 chat_request_lock 串行化且前端 isProcessing 期间禁止再发，
+        因此流式中止时表中最后一条必为本轮的用户消息（助手回复在流结束才入库）。
+
+        Returns:
+            是否实际删除了消息。
+        """
+        cursor = await self.conn.execute(
+            "DELETE FROM conversations WHERE id = (SELECT MAX(id) FROM conversations) AND role = 'user'"
+        )
+        await self.conn.commit()
+        return cursor.rowcount > 0
+
+    async def delete_messages_after(self, after_id: int) -> int:
+        """删除 id 大于 after_id 的所有消息，返回删除条数。
+
+        供聊天流被客户端中止时回滚本轮已落库的消息（user + 可能已保存的 assistant）。
+        """
+        cursor = await self.conn.execute("DELETE FROM conversations WHERE id > ?", (after_id,))
+        await self.conn.commit()
+        return cursor.rowcount
+
     async def get_messages_after(self, after_id: int, limit: int = 500) -> list[dict[str, Any]]:
         """获取 id > after_id 的消息（含 id），按 id 升序。
 

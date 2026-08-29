@@ -515,6 +515,16 @@ async def save_reply(ctx: AppContext, full_reply: str, image_path: str, has_trig
         ctx.image_trigger.record_message()
 
 
+async def rollback_turn(ctx: AppContext, mark_id: int) -> None:
+    """回滚本轮已落库的消息（user + 可能已保存的 assistant），独立 task 中运行"""
+    try:
+        rolled = await ctx.db.delete_messages_after(mark_id)
+        if rolled:
+            logger.info("[CHAT] 客户端中止，回滚本轮消息 %d 条 (id>%d)", rolled, mark_id)
+    except Exception as e:
+        logger.error("[CHAT] 回滚失败: %s", type(e).__name__)
+
+
 # ========== 完整聊天流生成器 ==========
 
 
@@ -540,6 +550,7 @@ async def stream_chat(
         is_retry = bool(request_id and request_id in ctx.recent_chat_request_ids)
         if not is_retry:
             # 立即提交用户消息：流中途报错时该消息也不丢失；重试通过 request_id 去重。
+            mark_id = await ctx.db.max_message_id()
             await ctx.db.save_message("user", message)
             if request_id:
                 if len(ctx.recent_chat_request_ids) >= 1000:
@@ -553,6 +564,8 @@ async def stream_chat(
     full_reply = ""
     image_path = ""
     state = ToolExecContext()
+    # 本轮落库起点（user 消息保存前的最大 id）：客户端中止时据此回滚本轮消息
+    mark_id: int | None = None
     try:
         messages = build_messages(personality_text, summary_text, history, message)
         tools = build_tools(ctx)
@@ -626,6 +639,18 @@ async def stream_chat(
         # ----- 发送完成信号 -----
         yield sse_event("done", full_reply)
 
+    except asyncio.CancelledError:
+        # 客户端断开（如前端"停止并撤回"）：starlette 在生成器下一个 await 点注入取消。
+        # 此时 user 消息已入库、save_reply 可能刚执行完——不回滚会留下与被撤回轮
+        # 不配对的孤儿回复。CancelledError 继承 BaseException，必须显式捕获。
+        # 注意：取消发生在 anyio cancel scope 内，scope 保持在取消态直到退出，
+        # 此处直接 await 会再次被取消，回滚须放到独立 task 中执行。
+        if mark_id is not None:
+            task = asyncio.create_task(rollback_turn(ctx, mark_id))
+            # 挂到 AppContext 现有后台任务集合，防 GC 并在关停时统一取消
+            ctx.memory_tasks.add(task)
+            task.add_done_callback(ctx.memory_tasks.discard)
+        raise
     except TimeoutError:
         if state.trigger and ctx.image_trigger:
             release = getattr(ctx.image_trigger, "record_trigger_failed", None)

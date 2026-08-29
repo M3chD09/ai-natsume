@@ -73,6 +73,19 @@ async def clear_history(
     return {"status": "ok"}
 
 
+@router.post("/api/history/recall")
+async def recall_last_message(
+    ctx: AppContext = Depends(get_context),
+):
+    """撤回最后一轮未完成的对话（删除最后一条 user 消息）
+
+    供前端"停止并撤回"调用：用户中止流式回复后，删除已入库的用户消息，
+    避免刷新后该消息"复活"。助手回复此时尚未入库，无需处理。
+    """
+    deleted = await ctx.db.delete_last_message_if_user()
+    return {"status": "ok", "deleted": deleted}
+
+
 @router.get("/api/system-prompt/mode")
 async def get_system_prompt_mode(
     ctx: AppContext = Depends(get_context),

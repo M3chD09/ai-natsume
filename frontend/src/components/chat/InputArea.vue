@@ -1,7 +1,7 @@
 <script setup>
-/** 输入区：画图按钮 + 自适应高度输入框 + Enter 发送 */
+/** 输入区：画图按钮 + 自适应高度输入框 + Enter 发送 / 停止生成 */
 import { ref } from 'vue'
-import { chat, send, openDrawDialog } from '../../stores/chat.js'
+import { chat, send, stopGeneration, openDrawDialog } from '../../stores/chat.js'
 
 const inputEl = ref(null)
 
@@ -12,7 +12,7 @@ function autoResize() {
 }
 
 function onKeydown(e) {
-    // Enter 发送，Shift+Enter 换行
+    // Enter 发送，Shift+Enter 换行（处理中 send() 内部有守卫，无需额外判断）
     if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault()
         doSend()
@@ -44,7 +44,12 @@ function doSend() {
                 @input="autoResize"
                 @keydown="onKeydown"
             ></textarea>
-            <button id="btn-send" :disabled="chat.isProcessing" @click="doSend">发送</button>
+            <!-- ⏹ 仅在聊天流进行中显示：绘图（isProcessing）期间 streamingTurn 为空，
+                 点撤回会误触发 recallLastMessage 删掉上一轮已入库的用户消息 -->
+            <button v-if="!chat.chatActive" id="btn-send" @click="doSend">发送</button>
+            <button v-else id="btn-send" class="stopping" title="停止生成并撤回本轮消息" @click="stopGeneration()">
+                ⏹ 撤回
+            </button>
         </div>
     </div>
 </template>

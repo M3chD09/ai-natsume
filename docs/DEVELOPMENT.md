@@ -89,7 +89,7 @@ natsume/
 ### Backend (FastAPI)
 
 - **Main entry**: `backend/main.py` — app assembly only (~190 lines): creates the FastAPI app, registers the `protect_remote_requests` middleware, `include_router`s the 5 APIRouters from `backend/routers/`, owns `lifespan` (init/shutdown), static mounting, and the `run()` entry. It re-exports `AppContext`/`get_context`/`ChatRequest` so tests keep importing from `backend.main`.
-- **Chat business layer**: `backend/chat_service.py` — `stream_chat()` async generator (request_id dedup → 4-phase pipeline → save reply → memory extract → done/error/[DONE]), tool registry `TOOL_HANDLERS`, and the 4-phase functions:
+- **Chat business layer**: `backend/chat_service.py` — `stream_chat()` async generator (request_id dedup → 4-phase pipeline → save reply → memory extract → done/error/[DONE]; client aborts roll back the turn's messages in a separate task — see `rollback_turn()` / `Database.delete_messages_after()`), tool registry `TOOL_HANDLERS`, and the 4-phase functions:
 
 ```
 user message → phase1_stream (text + tool_calls)
@@ -124,7 +124,7 @@ The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS
 | `src/components/Live2DStage.vue` | Wraps `Live2DRenderer` (configure done in main.js; `init()` in onMounted; container/canvas IDs unchanged)                                                                                                    |
 | `src/components/chat/*`          | ChatPanel / ChatToolbar / MessageList (smart scroll) / MessageItem / InputArea / DrawDialog                                                                                                                  |
 | `src/components/modals/*`        | SettingsModal (5 tabs, all mounted with v-show) + tabs/LLM·Image·Tts·Logging·Memory, PersonalityModal, ImageViewer, ConfirmDialog                                                                            |
-| `src/components/fields/*`        | Setting field components: FieldShell / TextField / SelectField / NumberField / CheckboxField / ModelField (fetch-models state machine) / SizeField / VoiceMapField                                           |
+| `src/components/fields/*`        | Setting field components: FieldShell / TextField / SelectField / NumberField / CheckboxField / ModelField (fetch-models state machine) / SizeField / VoiceMapField / AdvancedSection (collapsible region)    |
 | `js/api.js`                      | `API` — HTTP + SSE client (framework-agnostic, kept vanilla)                                                                                                                                                 |
 | `js/live2d.js`                   | `Live2DRenderer` — PixiJS Live2D rendering, web/mascot dual-mode (kept vanilla)                                                                                                                              |
 | `js/toast.js`                    | `Toast`/`showToast` — toast notifications (kept vanilla)                                                                                                                                                     |
@@ -182,6 +182,7 @@ The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS
 | GET    | `/api/image/scenes`           | List available scenes                                                          |
 | GET    | `/api/history`                | Get chat history                                                               |
 | POST   | `/api/history/clear`          | Clear chat history                                                             |
+| POST   | `/api/history/recall`         | Delete the last user message ("stop & recall" during streaming)                |
 | GET    | `/api/status`                 | Service status (includes `llm_configured`/`image_configured`/`tts_configured`) |
 | GET    | `/api/settings`               | Get current config (API keys masked)                                           |
 | PUT    | `/api/settings`               | Save runtime settings                                                          |
@@ -198,6 +199,8 @@ The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS
 | POST   | `/api/memories/clear`         | Clear all memories (incl. summary & extract cursor)                            |
 | GET    | `/api/memories/summary`       | Get rolling conversation summary                                               |
 | POST   | `/api/memories/summary/reset` | Reset rolling conversation summary                                             |
+| GET    | `/api/memories/export`        | Export all memories as JSON (backup)                                           |
+| POST   | `/api/memories/import`        | Import memories from JSON (dedup merge by content)                             |
 | GET    | `/api/expressions`            | List available expressions (single source of truth)                            |
 
 ---
