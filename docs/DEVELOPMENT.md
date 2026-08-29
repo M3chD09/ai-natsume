@@ -73,6 +73,7 @@ natsume/
 │   ├── build.py       # One-click build script (PyInstaller + Electron)
 │   ├── check_tool_support.py  # LLM tool-call support check
 │   ├── helpers.py     # Helper functions
+│   ├── moc3_inspect.py # Live2D moc3 binary structure inspector (research tool)
 │   ├── test_emotion_tool_calls.py  # Emotion tool-call tests
 │   └── test_image_tool_calls.py    # Image tool-call tests
 ├── natsume_packaged.py # PyInstaller packaging entry

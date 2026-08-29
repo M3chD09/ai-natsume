@@ -86,6 +86,9 @@ export const Live2DRenderer = {
     /** 参数引用计数 { paramId: count } 用于多键同时按下的参数清理 */
     _paramRefCount: {},
 
+    /** 加载菊花旋转状态（loading 表情激活时逐帧旋转菊花网格顶点） */
+    _spinner: { active: false, angle: 0, last: 0, indices: [], origDraw: null },
+
     /** 拖拽状态（web 模式用） */
     _isDragging: false,
     _dragPrevX: 0,
@@ -114,6 +117,7 @@ export const Live2DRenderer = {
             target.removeEventListener(type, handler, opts)
         }
         this._listeners = []
+        this._stopSpinner()
         if (this.app) {
             this.app.destroy(false, { children: true })
             this.app = null
@@ -462,6 +466,15 @@ export const Live2DRenderer = {
             }
 
             this._currentExpression = filename
+
+            // 表情显示加载菊花（含 Loading 参数）时启动顶点旋转，否则停止
+            const showsSpinner = exprData.Parameters?.some((p) => p.Id === 'Loading')
+            if (showsSpinner) {
+                this._startSpinner()
+            } else {
+                this._stopSpinner()
+            }
+
             this._debug(`表情切换成功: ${name} → ${filename}`)
         } catch (e) {
             console.error(`表情切换失败 (${name}):`, e)
@@ -480,6 +493,116 @@ export const Live2DRenderer = {
         this._expressionParams.clear()
         this._currentExpression = null
         this._debug('表情已重置')
+        this._stopSpinner()
+    },
+
+    /* ========== 加载菊花旋转（顶点级动画） ========== */
+    // 模型里的菊花（Part52 "加载中"）没有绑定旋转参数（daimaorolling 在 moc3 中 keyCounts=0，
+    // 实测不驱动任何变形），因此旋转只能在渲染层直接改写顶点实现。
+    // 钩子选 internalModel.draw 包装：coreModel.update() 每帧重算全部顶点（会覆盖更早写入的
+    // 顶点，故 beforeModelUpdate 不可用），而 draw() 在 update 之后、GPU 上传（gl.bufferData）
+    // 之前读取 getDrawableVertexPositions —— 在这里旋转顶点正好赶上传。
+
+    /** 加载菊花所在部件 id（其下 8 个 drawable 是 8 帧预渲染菊花图，叠在同一圆心） */
+    SPINNER_PART_ID: 'Part52',
+
+    /** 开始菊花旋转：定位菊花 drawable 并包装 internalModel.draw */
+    _startSpinner() {
+        if (this._spinner.active || !this.model || !this.isLoaded) return
+        const internalModel = this.model.internalModel
+        const coreModel = internalModel.coreModel
+        if (!coreModel) return
+
+        const indices = this._findSpinnerDrawables(coreModel)
+        if (!indices.length) {
+            this._debug('未找到菊花 drawable，跳过旋转动画')
+            return
+        }
+
+        const origDraw = internalModel.draw
+        this._spinner = { active: true, angle: 0, last: performance.now(), indices, origDraw }
+        internalModel.draw = (gl) => {
+            this._spinTick()
+            origDraw.call(internalModel, gl)
+        }
+        this._debug(`菊花旋转开始 (${indices.length} 个 drawable: ${coreModel.getDrawableId(indices[0])} …)`)
+    },
+
+    /** 停止菊花旋转并还原 draw 钩子（顶点由下帧 update() 自动重算，无需手动还原） */
+    _stopSpinner() {
+        if (!this._spinner.active) return
+        const internalModel = this.model?.internalModel
+        if (internalModel && this._spinner.origDraw) {
+            internalModel.draw = this._spinner.origDraw
+        }
+        this._spinner = { active: false, angle: 0, last: 0, indices: [], origDraw: null }
+        this._debug('菊花旋转停止')
+    },
+
+    /**
+     * 按父部件定位菊花的全部 drawable（Part52 下 8 帧菊花图）
+     * @param {object} coreModel - Cubism CoreModel
+     * @returns {number[]} drawable 索引数组，未找到返回空数组
+     */
+    _findSpinnerDrawables(coreModel) {
+        let partIdx = -1
+        for (let i = 0; i < coreModel.getPartCount(); i++) {
+            if (coreModel.getPartId(i) === this.SPINNER_PART_ID) {
+                partIdx = i
+                break
+            }
+        }
+        if (partIdx < 0) return []
+
+        const indices = []
+        for (let i = 0; i < coreModel.getDrawableCount(); i++) {
+            if (coreModel.getDrawableParentPartIndex(i) === partIdx) indices.push(i)
+        }
+        return indices
+    },
+
+    /** 每帧渲染前调用：按累计角度把菊花各 drawable 顶点绕公共圆心整体旋转 */
+    _spinTick() {
+        const s = this._spinner
+        if (!s.active || !this.model) return
+        const now = performance.now()
+        const dt = Math.min(now - s.last, 100) // 切后台回来不跳变
+        s.last = now
+        s.angle = (s.angle + dt * 0.0036) % (Math.PI * 2) // ~360°/1s
+        const coreModel = this.model.internalModel.coreModel
+
+        // 菊花是 8 帧叠在同一圆心的轮盘，必须绕整个轮盘的公共圆心旋转
+        // （绕各自质心只会让每帧原地自转，不成"转圈"）。圆心用当前帧全部辐条
+        // 顶点的均值：8 帧对称 → 均值即轮盘圆心，且含头部变形（update() 刚重算过）。
+        let cx = 0,
+            cy = 0,
+            n = 0
+        for (const index of s.indices) {
+            const pos = coreModel.getDrawableVertexPositions(index)
+            const count = coreModel.getDrawableVertexCount(index)
+            for (let k = 0; k < count; k++) {
+                cx += pos[k * 2]
+                cy += pos[k * 2 + 1]
+                n++
+            }
+        }
+        if (!n) return
+        cx /= n
+        cy /= n
+
+        const cos = Math.cos(s.angle)
+        const sin = Math.sin(s.angle)
+        for (const index of s.indices) {
+            const pos = coreModel.getDrawableVertexPositions(index)
+            const count = coreModel.getDrawableVertexCount(index)
+            // Cubism 原生顶点是 2D 分量布局 [x0,y0,x1,y1,...]（实测 posLen = verts×2）
+            for (let k = 0; k < count; k++) {
+                const dx = pos[k * 2] - cx
+                const dy = pos[k * 2 + 1] - cy
+                pos[k * 2] = cx + dx * cos - dy * sin
+                pos[k * 2 + 1] = cy + dx * sin + dy * cos
+            }
+        }
     },
 
     /* ========== 键盘按键镜像（Live2D 角色同步按键） ========== */

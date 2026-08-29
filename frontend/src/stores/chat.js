@@ -85,6 +85,8 @@ export function send(text, requestId = '') {
     }
     chat.isProcessing = true
     chat.chatActive = true
+    // 等待 LLM 回复期间显示加载菊花（旋转），回复结束/出错后恢复
+    Live2DRenderer.setExpression('loading')
 
     const aiMsg = addAIMessage('', true)
 
@@ -117,6 +119,8 @@ export function send(text, requestId = '') {
                 aiMsg.typing = false
                 chat.isProcessing = false
                 chat.chatActive = false
+                // 结束加载菊花：LLM 本轮主动设置的表情优先，否则回默认
+                Live2DRenderer.setExpression(currentEmotion || 'default')
 
                 // 自动 TTS 播放；currentEmotion 归一化为 "" 避免请求体带 null
                 if (chat.voiceEnabled && fullText) playTTS(fullText, aiMsg, currentEmotion || '')
@@ -154,6 +158,7 @@ function handleStreamError(error, retryable, retryText, userMsg, aiMsg, requestI
 
     chat.isProcessing = false
     chat.chatActive = false
+    Live2DRenderer.setExpression('default')
 }
 
 /** 重试：移除本轮失败的两条消息后原样重发 */
