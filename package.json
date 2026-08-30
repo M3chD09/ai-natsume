@@ -23,7 +23,7 @@
         "@vitejs/plugin-vue": "^6.0.8",
         "concurrently": "^10.0.5",
         "cross-env": "^10.1.0",
-        "electron": "^43.4.0",
+        "electron": "^44.0.0",
         "electron-builder": "^26.15.3",
         "prettier": "3.9.6",
         "vite": "^8.2.2",
