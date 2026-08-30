@@ -52,7 +52,7 @@ const SIZE_PRESETS = ['1024x1024', '1792x1024', '1024x1792', '512x512', '512x768
             v-model="form.image.size"
             label="尺寸"
             :presets="SIZE_PRESETS"
-            help="NATSUME_IMAGE_SIZE — 选择预设或手动输入自定义尺寸"
+            help="选择预设尺寸，或手动输入自定义尺寸"
             :restart-required="restartRequired('image.size')"
         />
 
@@ -62,21 +62,21 @@ const SIZE_PRESETS = ['1024x1024', '1792x1024', '1024x1792', '512x512', '512x768
                 v-model="form.image.mode"
                 label="生成模式"
                 :options="['auto', 'dalle', 'agnes']"
-                help="NATSUME_IMAGE_MODE — auto 会按模型名自动推断，一般无需修改"
+                help="一般选 auto 自动适配即可，无需修改"
                 :restart-required="restartRequired('image.mode')"
             />
             <TextField
                 v-model="form.image.ratio"
                 label="宽高比"
                 placeholder="1:1"
-                help="NATSUME_IMAGE_RATIO — Agnes 类模型使用（1:1 / 3:4 / 16:9 等）"
+                help="部分服务需指定图片宽高比（如 1:1 / 3:4 / 16:9）"
                 :restart-required="restartRequired('image.ratio')"
             />
             <TextField
                 v-model="form.image.response_format"
                 label="返回格式"
                 placeholder="b64_json"
-                help="NATSUME_IMAGE_RESPONSE_FORMAT — b64_json 或 url，一般保持默认"
+                help="高级参数，一般保持默认即可"
                 :restart-required="restartRequired('image.response_format')"
             />
             <NumberField
@@ -85,7 +85,7 @@ const SIZE_PRESETS = ['1024x1024', '1792x1024', '1024x1792', '512x512', '512x768
                 :min="1"
                 :max="16"
                 :step="1"
-                help="NATSUME_IMAGE_N — 每次生成的图片数量（部分服务商不支持多张）"
+                help="每次生成的图片数量（部分服务商不支持多张）"
                 :restart-required="restartRequired('image.n')"
             />
         </AdvancedSection>

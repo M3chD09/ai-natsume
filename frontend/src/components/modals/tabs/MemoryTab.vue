@@ -82,7 +82,7 @@ function onImportFile(e) {
                     v-model="form.memory.retrieval"
                     label="检索方式"
                     :options="['keyword']"
-                    help="NATSUME_MEMORY_RETRIEVAL — 当前仅 keyword；未来支持语义检索"
+                    help="当前仅支持关键词检索，未来会支持语义检索"
                     :restart-required="restartRequired('memory.retrieval')"
                 />
                 <NumberField
@@ -91,7 +91,7 @@ function onImportFile(e) {
                     :min="1"
                     :max="50"
                     :step="1"
-                    help="NATSUME_MEMORY_MAX_CONTEXT — 每轮注入上下文的记忆条数上限"
+                    help="每轮对话能想起的记忆条数上限，一般不用改"
                     :restart-required="restartRequired('memory.max_context_memories')"
                 />
                 <NumberField
@@ -100,7 +100,7 @@ function onImportFile(e) {
                     :min="0"
                     :max="20"
                     :step="1"
-                    help="NATSUME_MEMORY_CORE — 不依赖当前消息的兜底核心记忆条数"
+                    help="始终保留的核心记忆条数（不依赖当前话题），一般不用改"
                     :restart-required="restartRequired('memory.core_memories')"
                 />
                 <NumberField
@@ -109,7 +109,7 @@ function onImportFile(e) {
                     :min="1"
                     :max="100"
                     :step="1"
-                    help="NATSUME_MEMORY_EXTRACT_EVERY — 每隔 N 轮对话做一次后台批量记忆提取"
+                    help="每隔多少轮对话自动提炼一次记忆，一般不用改"
                     :restart-required="restartRequired('memory.extract_every_n_turns')"
                 />
                 <NumberField
@@ -118,7 +118,7 @@ function onImportFile(e) {
                     :min="5"
                     :max="500"
                     :step="1"
-                    help="NATSUME_MEMORY_SUMMARY_TRIGGER — 历史超过该条数时开始滚动摘要"
+                    help="历史达到多少条后开始压缩为摘要，一般不用改"
                     :restart-required="restartRequired('memory.summary_trigger_messages')"
                 />
                 <NumberField
@@ -127,7 +127,7 @@ function onImportFile(e) {
                     :min="1"
                     :max="100"
                     :step="1"
-                    help="NATSUME_MEMORY_SUMMARY_KEEP_RECENT — 滚动摘要时保留最近 N 条原始消息不压缩"
+                    help="压缩摘要时保留最近多少条原始消息，一般不用改"
                     :restart-required="restartRequired('memory.summary_keep_recent')"
                 />
                 <NumberField
@@ -136,7 +136,7 @@ function onImportFile(e) {
                     :min="0"
                     :max="10000"
                     :step="100"
-                    help="NATSUME_MEMORY_MAX — 超过时按重要度（次按新鲜度）淘汰最旧的；0 表示不限制"
+                    help="超过时优先淘汰不重要的记忆；0 表示不限制"
                     :restart-required="restartRequired('memory.max_memories')"
                 />
             </AdvancedSection>

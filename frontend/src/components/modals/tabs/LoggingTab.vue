@@ -13,25 +13,25 @@ const { form, restartRequired } = useSettingsForm()
             v-model="form.logging.level"
             label="日志级别"
             :options="['DEBUG', 'INFO', 'WARNING', 'ERROR']"
-            help="NATSUME_LOG_LEVEL — 需要重启后生效。排查问题时可用 DEBUG，平时建议 INFO"
+            help="需要重启后生效。排查问题时临时用 DEBUG 记录更多细节，平时选 INFO 即可"
             :restart-required="restartRequired('logging.level')"
         />
         <CheckboxField
             v-model="form.logging.log_file"
             label="写入日志文件"
-            help="NATSUME_LOG_FILE — 需要重启后生效。关闭后不再写入文件（仍输出到控制台）"
+            help="需要重启后生效。关闭后不再写入日志文件（仍会输出到控制台）"
             :restart-required="restartRequired('logging.log_file')"
         />
         <CheckboxField
             v-model="form.logging.llm_request"
             label="记录 LLM 请求详情"
-            help="NATSUME_LOG_LLM_REQUEST — 保存后即时生效。开启会在日志中记录每次 LLM 请求的基本信息；关注隐私时可关闭"
+            help="保存后即时生效。开启会在日志中记录每次请求的基本信息；关注隐私时可关闭"
             :restart-required="restartRequired('logging.llm_request')"
         />
         <CheckboxField
             v-model="form.logging.llm_response"
             label="记录 LLM 响应详情"
-            help="NATSUME_LOG_LLM_RESPONSE — 保存后即时生效。开启会在日志中记录每次 LLM 响应的统计（TTFT / 耗时）"
+            help="保存后即时生效。开启会在日志中记录每次响应的统计（首字耗时 / 总耗时）"
             :restart-required="restartRequired('logging.llm_response')"
         />
     </div>

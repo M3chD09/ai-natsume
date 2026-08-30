@@ -5,6 +5,7 @@ import App from './App.vue'
 import { API } from '../js/api.js'
 import { Live2DRenderer } from '../js/live2d.js'
 import { chat, addSystemMessage, loadHistory } from './stores/chat.js'
+import { openSetupWizard, settings } from './stores/settings.js'
 import '../css/style.css'
 
 async function bootstrap() {
@@ -33,7 +34,12 @@ async function checkStatus() {
     if (!status) return
     const statusList = []
     // 优先按"是否已配置 API Key"引导（LLM 客户端构造时不校验 Key，llm_loaded 常为 true）
-    if (!status.llm_configured) statusList.push('⚠️ 尚未配置 LLM API Key，点击右上角 ⚙️ 设置')
+    if (!status.llm_configured) {
+        addSystemMessage('👋 欢迎使用 AI 夏目')
+        addSystemMessage('正在为你打开配置引导，填好对话服务后我们就能聊天啦')
+        setTimeout(() => openSetupWizard(), 800)
+        return
+    }
     if (!status.image_configured) statusList.push('⚠️ 图片生成未配置 API Key，画图功能不可用')
     if (status.llm_configured && !status.llm_loaded) statusList.push('❌ LLM 加载失败，请检查设置')
     if (status.image_configured && !status.image_loaded) statusList.push('❌ 图片生成加载失败')

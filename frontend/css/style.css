@@ -816,6 +816,69 @@ body {
 .settings-modal {
     max-width: 760px;
     max-height: 85vh;
+    display: flex;
+    flex-direction: column;
+}
+
+/* 仅设置面板：滚动只发生在下方表单区（.settings-body-scroll），
+   顶部连接状态 + 选项卡固定不动，避免滚动条挤压 / 换行。 */
+.settings-modal > .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+.settings-status-top {
+    flex: 0 0 auto;
+}
+.settings-body-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+/* ---- 首启引导向导 ---- */
+.setup-wizard .modal-content {
+    max-width: 640px;
+}
+.setup-steps {
+    display: flex;
+    gap: 8px;
+    margin: 12px 0 16px;
+    flex-wrap: wrap;
+}
+.setup-step {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+.setup-step.active {
+    color: var(--text-primary);
+    border-color: var(--accent);
+}
+.setup-step.current .setup-step-num {
+    background: var(--accent);
+    color: #fff;
+}
+.setup-step-num {
+    width: 18px;
+    height: 18px;
+    line-height: 18px;
+    text-align: center;
+    border-radius: 50%;
+    background: var(--bg-panel);
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+.setup-footer {
+    gap: 8px;
 }
 
 .settings-tabs {
@@ -824,6 +887,47 @@ body {
     margin-bottom: 20px;
     border-bottom: 1px solid var(--border);
     padding-bottom: 0;
+}
+
+/* ---- 设置面板连接状态总览 ---- */
+.settings-status-overview {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+.settings-status-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    font-size: 13px;
+    color: var(--text-secondary);
+    white-space: nowrap; /* 单个徽章内不折行，保证三个排成一排 */
+}
+.settings-status-chip .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--border);
+}
+/* 已配置（绿圆点） */
+.settings-status-chip.st-configured .status-dot {
+    background: var(--success);
+}
+.settings-status-chip.st-configured {
+    color: var(--text-primary);
+}
+/* 需填 Key（琥珀，复用需重启徽章色） */
+.settings-status-chip.st-missing .status-dot {
+    background: #c66a10;
+}
+/* 异常（红） */
+.settings-status-chip.st-warning .status-dot {
+    background: var(--error);
 }
 
 .settings-tab {

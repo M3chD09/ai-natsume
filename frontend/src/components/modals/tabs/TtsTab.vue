@@ -56,10 +56,14 @@ const { form, restartRequired } = useSettingsForm()
                 :min="0.25"
                 :max="4"
                 :step="0.25"
-                help="NATSUME_TTS_SPEED — 0.25~4.0"
+                help="语音朗读速度，0.25~4.0，一般保持默认即可"
                 :restart-required="restartRequired('tts.speed')"
             />
-            <VoiceMapField v-model="form.tts.voice_map" label="情绪语音映射" />
+            <VoiceMapField
+                v-model="form.tts.voice_map"
+                label="情绪语音映射"
+                help="不同情绪配不同音色，留空则全部使用默认语音"
+            />
         </AdvancedSection>
     </div>
 </template>

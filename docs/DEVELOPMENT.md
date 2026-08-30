@@ -33,10 +33,10 @@ natsume/
 │   ├── services.py    # Unified LLM/Image/TTS/Trigger build & rebuild entry
 │   ├── launcher.py    # CLI launcher
 │   ├── database.py    # SQLite chat history
-│   ├── llm/           # LLM adapters (OpenAI / Google Gemini)
-│   ├── memory/        # Long-term memory: store / retriever / extractor / service
+│   ├── llm/           # LLM adapters (OpenAI / Google Gemini) + request tracker
+│   ├── memory/        # Long-term memory: store / retriever / extractor / service / protocol
 │   ├── tts/           # TTS adapter (OpenAI-compatible)
-│   ├── image/         # Image generation + scene trigger management + persist
+│   ├── image/         # Image generation + scene trigger management + persist + storage
 │   └── tools.py       # Function Calling tool definitions + emotion single source of truth
 ├── frontend/          # Frontend (chat UI: Vue 3; mascot window: vanilla JS)
 │   ├── index.html     # Chat UI entry (Vite page 1): vendored Live2D script tags + <div id="app"> mount
@@ -49,7 +49,7 @@ natsume/
 │   │   └── components/
 │   │       ├── Live2DStage.vue / EmoteBar.vue
 │   │       ├── chat/  # ChatPanel / ChatToolbar / MessageList / MessageItem / InputArea / DrawDialog
-│   │       ├── modals/  # SettingsModal (+ tabs/) / PersonalityModal / ImageViewer / ConfirmDialog
+│   │       ├── modals/  # SettingsModal (+ tabs/ / SetupWizardModal) / PersonalityModal / ImageViewer / ConfirmDialog
 │   │       └── fields/  # Setting field components (TextField / ModelField / VoiceMapField / ...)
 │   ├── js/            # Framework-agnostic ES modules kept vanilla
 │   │   ├── api.js     # HTTP + SSE client
@@ -67,7 +67,7 @@ natsume/
 ├── package.json       # Single package.json / node_modules (Vite + Electron)
 ├── vite.config.mjs    # Vite config (MPA: index + mascot, /api proxy)
 ├── prompts/           # Prompt templates
-│   ├── llm/           # Character personality settings (ja/zh)
+│   ├── llm/           # Character personality settings (ja/zh) + modules/ + memory/ + prompt_modules.json
 │   └── image/         # Image generation scene config
 ├── scripts/           # Build & test tools
 │   ├── build.py       # One-click build script (PyInstaller + Electron)
@@ -88,7 +88,7 @@ natsume/
 
 ### Backend (FastAPI)
 
-- **Main entry**: `backend/main.py` — app assembly only (~190 lines): creates the FastAPI app, registers the `protect_remote_requests` middleware, `include_router`s the 5 APIRouters from `backend/routers/`, owns `lifespan` (init/shutdown), static mounting, and the `run()` entry. It re-exports `AppContext`/`get_context`/`ChatRequest` so tests keep importing from `backend.main`.
+- **Main entry**: `backend/main.py` — app assembly only (~183 lines): creates the FastAPI app, registers the `protect_remote_requests` middleware, `include_router`s the 5 APIRouters from `backend/routers/`, owns `lifespan` (init/shutdown), static mounting, and the `run()` entry. It re-exports `AppContext`/`get_context`/`ChatRequest` so tests keep importing from `backend.main`.
 - **Chat business layer**: `backend/chat_service.py` — `stream_chat()` async generator (request_id dedup → 4-phase pipeline → save reply → memory extract → done/error/[DONE]; client aborts roll back the turn's messages in a separate task — see `rollback_turn()` / `Database.delete_messages_after()`), tool registry `TOOL_HANDLERS`, and the 4-phase functions:
 
 ```
@@ -114,25 +114,25 @@ user message → phase1_stream (text + tool_calls)
 
 The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS); the mascot window stays vanilla. Vite bundles both pages (root `package.json` + `vite.config.mjs`, `@vitejs/plugin-vue`). Dev: `npm run dev` (dev server + HMR); build: `npm run build` → `dist/frontend/`, served by the backend at `/`.
 
-| Unit                             | Role                                                                                                                                                                                                         |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/main.js`                    | Bootstrap — expressions fetch → `Live2DRenderer.configure()` → `createApp(App).mount('#app')` → loadHistory / status check                                                                                   |
-| `src/App.vue`                    | Layout root — Live2DStage + ChatPanel + modals                                                                                                                                                               |
-| `src/stores/chat.js`             | Messages array, SSE streaming handlers, TTS LRU cache (20 blob URLs), draw dialog & image viewer state                                                                                                       |
-| `src/stores/settings.js`         | Settings form (JSON deep-clone of `currentData` as editable copy — not `structuredClone`, which throws DataCloneError on reactive Proxies; save deep-merges back preserving unshown fields), memory tab data |
-| `src/stores/ui.js`               | Promise-based `confirmBox()` dialog state, personality-modal visibility                                                                                                                                      |
-| `src/components/Live2DStage.vue` | Wraps `Live2DRenderer` (configure done in main.js; `init()` in onMounted; container/canvas IDs unchanged)                                                                                                    |
-| `src/components/chat/*`          | ChatPanel / ChatToolbar / MessageList (smart scroll) / MessageItem / InputArea / DrawDialog                                                                                                                  |
-| `src/components/modals/*`        | SettingsModal (5 tabs, all mounted with v-show) + tabs/LLM·Image·Tts·Logging·Memory, PersonalityModal, ImageViewer, ConfirmDialog                                                                            |
-| `src/components/fields/*`        | Setting field components: FieldShell / TextField / SelectField / NumberField / CheckboxField / ModelField (fetch-models state machine) / SizeField / VoiceMapField / AdvancedSection (collapsible region)    |
-| `js/api.js`                      | `API` — HTTP + SSE client (framework-agnostic, kept vanilla)                                                                                                                                                 |
-| `js/live2d.js`                   | `Live2DRenderer` — PixiJS Live2D rendering, web/mascot dual-mode (kept vanilla)                                                                                                                              |
-| `js/toast.js`                    | `Toast`/`showToast` — toast notifications (kept vanilla)                                                                                                                                                     |
-| `js/mascot-renderer.js`          | Mascot entry: configure Live2DRenderer (mascot mode) + IPC events (vanilla page)                                                                                                                             |
+| Unit                             | Role                                                                                                                                                                                                                                                                                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/main.js`                    | Bootstrap — expressions fetch → `Live2DRenderer.configure()` → `createApp(App).mount('#app')` → loadHistory / status check (`checkStatus()` opens the setup wizard when LLM isn't configured)                                                                                                                                        |
+| `src/App.vue`                    | Layout root — Live2DStage + ChatPanel + modals (incl. SetupWizardModal)                                                                                                                                                                                                                                                              |
+| `src/stores/chat.js`             | Messages array, SSE streaming handlers, TTS LRU cache (20 blob URLs), draw dialog & image viewer state                                                                                                                                                                                                                               |
+| `src/stores/settings.js`         | Settings form (JSON deep-clone of `currentData` as editable copy — not `structuredClone`, which throws DataCloneError on reactive Proxies; save deep-merges back preserving unshown fields), memory tab data, connection-status overview (`fetchStatus`/`normalizeStatus`), setup-wizard state + `openSetupWizard`/`saveSetupWizard` |
+| `src/stores/ui.js`               | Promise-based `confirmBox()` dialog state, personality-modal visibility                                                                                                                                                                                                                                                              |
+| `src/components/Live2DStage.vue` | Wraps `Live2DRenderer` (configure done in main.js; `init()` in onMounted; container/canvas IDs unchanged), embeds `EmoteBar` underneath                                                                                                                                                                                              |
+| `src/components/chat/*`          | ChatPanel / ChatToolbar / MessageList (smart scroll) / MessageItem / InputArea / DrawDialog                                                                                                                                                                                                                                          |
+| `src/components/modals/*`        | SettingsModal (5 tabs, all mounted with v-show; pinned top status+tabs over a scrollable form body) + tabs/LLM·Image·Tts·Logging·Memory, SetupWizardModal (3-step first-run LLM setup), PersonalityModal, ImageViewer, ConfirmDialog                                                                                                 |
+| `src/components/fields/*`        | Setting field components: FieldShell / TextField / SelectField / NumberField / CheckboxField / ModelField (fetch-models state machine) / SizeField / VoiceMapField / AdvancedSection (collapsible region)                                                                                                                            |
+| `js/api.js`                      | `API` — HTTP + SSE client (framework-agnostic, kept vanilla)                                                                                                                                                                                                                                                                         |
+| `js/live2d.js`                   | `Live2DRenderer` — PixiJS Live2D rendering, web/mascot dual-mode (kept vanilla)                                                                                                                                                                                                                                                      |
+| `js/toast.js`                    | `Toast`/`showToast` — toast notifications (kept vanilla)                                                                                                                                                                                                                                                                             |
+| `js/mascot-renderer.js`          | Mascot entry: configure Live2DRenderer (mascot mode) + IPC events (vanilla page)                                                                                                                                                                                                                                                     |
 
 - Vendored Live2D libs (pixi v7 / live2dcubismcore / pixi-live2d-display) stay as classic `<script>` tags under `frontend/public/assets/live2d/`; the `window.process` shim remains inline.
 
-- Emotion mapping: `EMOTE_MAP` in live2d.js ↔ `emotionsConfig` in desktop/main.js (populated dynamically by `loadEmotions()` from `GET /api/expressions`, not a hardcoded constant).
+- Emotion mapping: `EMOTE_MAP` in live2d.js (emotion id → exp3 filename, hardcoded) ↔ `emotionsConfig` in desktop/main.js, the latter populated dynamically by `loadEmotions()` from `GET /api/expressions` — not a hardcoded constant (unlike EMOTE_MAP).
 - **Emotion single source of truth**: `GET /api/expressions` (driven by `EXPRESSIONS` in `backend/tools.py`), consumed by the desktop context menu, `EmoteBar.vue`, and the settings voice_map.
 - Streaming: SSE chunks append to a reactive message's `content` string — Vue patches just that message's text node.
 - Smart scroll: MessageList watches the last message's content and only follows when within 100px of the bottom.
@@ -141,6 +141,7 @@ The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS
 
 - `main.js` — Main process: backend subprocess management, window management, system tray. Both windows load renderer pages over HTTP (dev: Vite dev server via `VITE_DEV_SERVER_URL`; production: backend URL).
 - `preload.js` — IPC bridge exposing `window.mascotAPI`.
+- Both windows are sandboxed (`sandbox: true`, contextIsolation, nodeIntegration:false); IPC surface is minimally exposed via `window.mascotAPI` in `preload.js`.
 - Mascot window loads `/mascot.html` (from the backend / dev server); `mascot.html`/`mascot-renderer.js`/`mascot.css` live in `frontend/`.
 
 ---
@@ -154,9 +155,9 @@ The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS
 - **Entry**: `get_active_personality()` in `backend/prompts.py` selects by the DB's `system_prompt_mode`, reads `system_prompt_paren` / `system_prompt_stage` from the DB, then calls `assemble_system_prompt()` to compose the full prompt.
 - **Two modes**: `ja` (`prompts/llm/template_ja.md`), `zh` (`prompts/llm/template_zh.md`).
 - **Template system**: `template_*.md` contain placeholders:
-    - `{{STAGE_SECTION}}` (section 4)
-    - `{{PAREN_SECTION}}` (section 7)
-    - `{{RELATION_RULE}}` (section 8)
+    - `{{STAGE_SECTION}}` (inserted after section 3, before section 5)
+    - `{{PAREN_SECTION}}` (inside section 7)
+    - `{{RELATION_RULE}}` (inside section 7, after PAREN)
     - `prompts/llm/prompt_modules.json` describes module file paths (relative to `prompts/`, all prefixed `llm/modules/`); module files live in `prompts/llm/modules/{paren,stage,relation}/`, split into ja/zh.
 - **One relationship-stage option drives both the `stage` and `relation` modules** (order `crush → new_lovers → dating → long_term`, i.e. the frontend render order).
 - **API**: `GET/PUT /api/system-prompt/mode`; GET mode returns `available`, `labels` plus `paren`/`stage`/`paren_options`/`paren_labels`/`stage_options`/`stage_labels`.
@@ -243,6 +244,8 @@ Build artifacts:
 - `dist/backend/natsume-backend.exe` — standalone Python backend EXE
 - `dist/electron/AI Natsume Setup x.x.x.exe` — NSIS installer
 
+> **Releases:** CI (`build.yml`) runs pytest first, then builds; on a `v*` tag it creates a **draft** GitHub Release with `AI-Natsume-Setup-<version>.exe` — publishing is manual.
+
 ### Packaged architecture
 
 ```
@@ -268,7 +271,7 @@ After install:
 2. Add the `.exp3.json` expression file to `frontend/public/assets/live2d/rlmlr/EXPs/`.
 3. If the exp3 filename ≠ emotion id, add one `EMOTE_MAP` line to `frontend/js/live2d.js` (the `setExpression` fallback treats id as filename, so id-named files need no mapping).
 4. (Optional) Add a `voice_map` entry to `config.example.yaml`.
-5. No changes needed in `frontend/index.html`, `frontend/js/live2d.js` `KEY_MAP` (now `_keyToEmote()`), or `desktop/main.js` — emote buttons, number keys, and the context menu are all driven dynamically by `GET /api/expressions`.
+5. No changes needed in `frontend/index.html`, `frontend/js/live2d.js` `KEY_MAP` (now `_keyToEmote()`), or `desktop/main.js` — emote buttons, number keys, and the context menu are all driven dynamically by `GET /api/expressions`. Note: number-key shortcuts support `0-9` at the code level (`_keyToEmote()` maps by expression index, out-of-range is a no-op); they currently surface as 0-6 because `EXPRESSIONS` defines 6 emotions, and extend automatically when emotions are added.
 
 ### Adding a New Scene
 

@@ -39,6 +39,15 @@ export const settings = reactive({
     // 清掉 ModelField 拉取状态机等组件内部状态、刷新 VoiceMapField 的表情列表
     formVersion: 0,
 
+    // 服务连接状态（LLM / 图片 / TTS），由 GET /api/status 归一化而来。
+    // 取值：'configured'（已配可用）/ 'missing_key'（未配 Key，核心会话需配）/
+    //       'disabled'（未启用）/ null（后端不可达，无法判断）
+    status: { llm: null, image: null, tts: null },
+
+    // 首启引导向导状态
+    setupWizardVisible: false,
+    wizardStep: 0, // 0 服务商 / 1 填配置 / 2 拉取模型
+
     // memory tab 运行时数据
     memories: null,
     // getMemories 失败标志：memories===null 既可能是"加载中"也可能是失败，用它与错误文案区分
@@ -76,10 +85,32 @@ export async function openSettings() {
     settings.restartLabels = data.restart_labels || {}
     settings.form = deepClone(settings.currentData)
     settings.formVersion++
+    // 并行拉取服务连接状态（LLM/图片/TTS），驱动设置页状态总览
+    fetchStatus()
 }
 
 export function closeSettings() {
     settings.visible = false
+}
+
+/** 归一化 GET /api/status：把后端布尔字段映射为状态徽章用的三态 */
+export function normalizeStatus(status) {
+    if (!status) return { llm: null, image: null, tts: null }
+    const one = (configured, loaded) => {
+        if (configured) return loaded ? 'configured' : 'warning'
+        return 'missing'
+    }
+    return {
+        llm: one(status.llm_configured, status.llm_loaded),
+        image: one(status.image_configured, status.image_loaded),
+        tts: one(status.tts_configured, status.tts_loaded),
+    }
+}
+
+/** 拉取服务状态并写入 store（后端不可达 → 全 null，UI 显示"无法连接"） */
+export async function fetchStatus() {
+    const raw = await API.getStatus()
+    settings.status = normalizeStatus(raw)
 }
 
 /** 深度合并 override 到 base（保留 base 中未展示的字段）。
@@ -126,11 +157,69 @@ export async function saveSettings() {
                 const labels = result.restart_required.map((k) => settings.restartLabels[k] || k)
                 showToast(`🔄 以下设置需重启应用后生效: ${labels.join('、')}`)
             }
+            // 保存后刷新连接状态徽章（LLM/图片/TTS 可能刚配置）
+            fetchStatus()
         } else {
             showToast('❌ 保存失败')
         }
     } catch (e) {
         showToast('❌ 保存失败: ' + e.message)
+    }
+}
+
+/* ===== 首启引导向导 ===== */
+
+/** 打开引导向导并拉取当前配置作为编辑底稿 */
+export async function openSetupWizard() {
+    settings.setupWizardVisible = true
+    settings.wizardStep = 0
+    const data = await API.getSettings()
+    if (!data) {
+        // 后端不可达：基本信息缺省，仍可让用户填写后尝试保存
+        settings.currentData = {}
+        settings.restartRequired = []
+        settings.restartLabels = {}
+        settings.form = deepClone({ llm: {}, image: { auto_image: {} }, tts: {}, logging: {}, memory: {} })
+    } else {
+        const skeleton = { llm: {}, image: { auto_image: {} }, tts: {}, logging: {}, memory: {} }
+        settings.currentData = deepMerge(skeleton, data.config || {})
+        settings.restartRequired = data.restart_required || []
+        settings.restartLabels = data.restart_labels || {}
+        settings.form = deepClone(settings.currentData)
+    }
+    settings.formVersion++
+}
+
+export function closeSetupWizard() {
+    settings.setupWizardVisible = false
+}
+
+/**
+ * 向导「完成」：保存 LLM 基础配置后关闭并刷新聊天状态。
+ * 复用 saveSettings 的提交逻辑（保存失败不关闭，让用户能纠正）。
+ */
+export async function saveSetupWizard() {
+    if (!settings.form) return
+    try {
+        const merged = deepMerge(deepClone(settings.currentData), settings.form)
+        const result = await API.saveSettings(merged)
+        if (!result.saved) {
+            showToast('❌ 保存失败')
+            return false
+        }
+        if (result.warning) {
+            showToast('⚠️ ' + result.warning)
+        } else if (result.restart_required && result.restart_required.length > 0) {
+            const labels = result.restart_required.map((k) => settings.restartLabels[k] || k)
+            showToast(`🔄 以下设置需重启应用后生效: ${labels.join('、')}`)
+        }
+        settings.setupWizardVisible = false
+        fetchStatus()
+        showToast('✅ LLM 已配置，开始和夏目聊天吧')
+        return true
+    } catch (e) {
+        showToast('❌ 保存失败: ' + e.message)
+        return false
     }
 }
 

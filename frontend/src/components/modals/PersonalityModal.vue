@@ -108,7 +108,8 @@ async function save() {
                         </option>
                     </select>
                     <p class="settings-help prompt-help">
-                        切换提示词（模式 / 括号描写 / 交往阶段）会清空当前聊天记录。
+                        切换提示词（模式 / 括号描写 / 交往阶段）会清空当前聊天记录：旧记录是按旧设定生成的，
+                        混着继续聊会让夏目言行不一致（记忆不会丢）。
                     </p>
                 </div>
             </div>
