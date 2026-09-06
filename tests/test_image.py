@@ -1,10 +1,11 @@
 """图片生成模块单元测试"""
 
+import asyncio
 import base64
 
 import httpx
 
-from backend.image.openai import _is_retryable
+from backend.image.openai import AgnesImageGenerator, _is_retryable, _normalize_size
 
 
 class TestIsRetryable:
@@ -45,6 +46,48 @@ class TestIsRetryable:
         from openai import APITimeoutError
 
         assert _is_retryable(APITimeoutError(request=httpx.Request("POST", "https://x"))) is False
+
+
+class TestAgnesImageGenerator:
+    def test_normalize_unicode_multiplication_sign(self) -> None:
+        assert _normalize_size(" 1024×1024 ") == "1024x1024"
+
+    def test_retry_without_unsupported_negative_prompt(self, monkeypatch) -> None:
+        """Agnes 2.5 文生图队列返回不支持负向词时，应降级重试"""
+        request = httpx.Request("POST", "https://agnes.test/images/generations")
+        bodies = []
+
+        class FakeAsyncClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            async def post(self, path: str, *, json: dict) -> httpx.Response:
+                bodies.append(json)
+                if len(bodies) == 1:
+                    return httpx.Response(
+                        400,
+                        json={"message": "negative_prompt is not supported by text image queue"},
+                        request=request,
+                    )
+                return httpx.Response(200, json={"data": [{"b64_json": "aW1hZ2U="}]}, request=request)
+
+            async def aclose(self) -> None:
+                pass
+
+        monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+        generator = AgnesImageGenerator(
+            api_key="test-key",
+            base_url="https://agnes.test/v1",
+            model_name="agnes-image-2.5-flash",
+            size="1024×1024",
+        )
+        result = asyncio.run(generator.generate("1girl", "lowres"))
+
+        assert result == {"base64": "aW1hZ2U="}
+        assert len(bodies) == 2
+        assert bodies[0]["size"] == "1024x1024"
+        assert bodies[0]["extra_body"]["negative_prompt"] == "lowres"
+        assert "negative_prompt" not in bodies[1]["extra_body"]
 
 
 class TestImageFormatSniff:

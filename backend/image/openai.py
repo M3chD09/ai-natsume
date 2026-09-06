@@ -10,6 +10,8 @@
 """
 
 import asyncio
+import logging
+from copy import deepcopy
 from typing import Any
 
 import httpx
@@ -17,6 +19,13 @@ from openai import AsyncOpenAI
 
 from backend.config import DEFAULT_OPENAI_BASE_URL
 from backend.image.base import BaseImageGenerator
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_size(size: str) -> str:
+    """把配置中容易误输入的 Unicode 乘号换成 API 要求的半角 x"""
+    return size.strip().replace("×", "x")
 
 
 def _is_retryable(exc: Exception) -> bool:
@@ -64,7 +73,7 @@ class OpenAICompatImageGenerator(BaseImageGenerator):
     ):
         self._client = AsyncOpenAI(api_key=api_key, base_url=base_url.rstrip("/"))
         self._model_name = model_name
-        self._size = size
+        self._size = _normalize_size(size)
         self._ratio = ratio
         self._response_format = response_format
         self._n = n
@@ -80,7 +89,7 @@ class OpenAICompatImageGenerator(BaseImageGenerator):
             "n": self._n,
         }
 
-        size_upper = self._size.strip().upper()
+        size_upper = self._size.upper()
         if size_upper in ("1K", "2K", "3K", "4K"):
             kwargs["size"] = size_upper
             kwargs["extra_body"] = {"ratio": self._ratio}
@@ -130,7 +139,7 @@ class AgnesImageGenerator(BaseImageGenerator):
             timeout=120.0,
         )
         self._model_name = model_name
-        self._size = size
+        self._size = _normalize_size(size)
         self._ratio = ratio
         self._response_format = response_format
         self._extra_body = extra_body or {}
@@ -143,7 +152,7 @@ class AgnesImageGenerator(BaseImageGenerator):
     async def generate(self, prompt: str, negative_prompt: str = "") -> dict[str, Any]:
         extra_body: dict[str, Any] = {}
 
-        size_upper = self._size.strip().upper()
+        size_upper = self._size.upper()
         if size_upper in ("1K", "2K", "3K", "4K"):
             effective_size = size_upper
             extra_body["ratio"] = self._ratio
@@ -171,6 +180,15 @@ class AgnesImageGenerator(BaseImageGenerator):
 
         async def _do_post() -> httpx.Response:
             resp = await self._httpx_client.post("/images/generations", json=body)
+
+            # 部分文生图队列不支持 negative_prompt。
+            # 保留正向提示词并去掉负向词重试一次，比让整张图必然失败更可用。
+            if resp.status_code == 400 and "negative_prompt is not supported" in resp.text:
+                adjusted_body = deepcopy(body)
+                adjusted_body["extra_body"].pop("negative_prompt", None)
+                logger.info("[IMAGE] negative_prompt unsupported; retrying without it")
+                resp = await self._httpx_client.post("/images/generations", json=adjusted_body)
+
             resp.raise_for_status()
             return resp
 
