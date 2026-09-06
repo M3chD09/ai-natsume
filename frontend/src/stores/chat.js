@@ -5,6 +5,7 @@ import { API } from '../../js/api.js'
 import { showToast } from '../../js/toast.js'
 import { Live2DRenderer } from '../../js/live2d.js'
 import { confirmBox } from './ui.js'
+import { createSpeechCoordinator } from '../utils/speechSession.js'
 
 let _nextId = 1
 
@@ -71,6 +72,15 @@ export function removeMessage(id) {
 let chatAbort = null
 // 流式中的本轮消息引用（停止/撤回时收尾用）：{ user, ai, text }
 let streamingTurn = null
+// 语音状态机抽到 utils/speechSession.js（纯逻辑，便于单测），
+// 合成 / 播放 / 状态提示等浏览器副作用在此注入；
+// 旧会话失效后，未完成合成的结果只进缓存，不再参与播放
+const _speech = createSpeechCoordinator({
+    synthesize: _getSpeechAudio,
+    play: _playFromCache,
+    onPlayingChange: setPlaying,
+    onFirstFailure: _showSynthesisFailure,
+})
 
 /**
  * 停止并撤回：中止 SSE 流，删除本轮用户消息与 AI 气泡，把原文还原到输入框。
@@ -103,6 +113,7 @@ export function stopGeneration() {
     chat.isProcessing = false
     chat.chatActive = false
     Live2DRenderer.setExpression('default')
+    stopVoice()
 
     // 删除后端已入库的用户消息（异步，不阻塞界面收尾）
     API.recallLastMessage()
@@ -131,6 +142,8 @@ export function send(text, requestId = '') {
 
     const aiMsg = addAIMessage('', true)
     streamingTurn = { user: userMsg, ai: aiMsg, text: content }
+    // 捕获本轮会话引用：回调里只操作自己的会话，避免重播等操作替换全局会话后串音
+    const speechSession = chat.voiceEnabled ? _startSpeech(aiMsg, { recordSegments: true }) : null
 
     // 本次对话中 AI 触发的 emotion，用于随 TTS 请求选择 voice
     let currentEmotion = null
@@ -141,6 +154,7 @@ export function send(text, requestId = '') {
             onChunk: (chunk) => {
                 // 直接追加到响应式字符串，Vue 只 patch 该消息的文本节点
                 aiMsg.content += chunk
+                if (speechSession) _speech.feed(speechSession, chunk)
             },
             onImagePending: () => {
                 aiMsg.imagePending = true
@@ -156,6 +170,7 @@ export function send(text, requestId = '') {
             onExpression: (emotion) => {
                 currentEmotion = emotion
                 Live2DRenderer.setExpression(emotion)
+                _speech.setEmotion(speechSession, emotion)
             },
             onDone: (fullText) => {
                 aiMsg.typing = false
@@ -167,9 +182,15 @@ export function send(text, requestId = '') {
                 Live2DRenderer.setExpression(currentEmotion || 'default')
 
                 // 自动 TTS 播放；currentEmotion 归一化为 "" 避免请求体带 null
-                if (chat.voiceEnabled && fullText) playTTS(fullText, aiMsg, currentEmotion || '')
+                if (speechSession && fullText) _speech.finish(speechSession, fullText, currentEmotion || '')
             },
             onError: (error, retryable) => {
+                // 当前会话仍占用播放器时必须走 stopVoice：cancel 只使会话失效，
+                // 不会停止已开始的 Audio，playQueue 也不会为旧会话复位按钮状态。
+                if (_speech.isActive(speechSession?.token)) stopVoice()
+                else _speech.cancel(speechSession)
+                // 保留未成句的尾部，避免已显示文本在重播时被 speechSegments 截断。
+                _speech.feed(speechSession, '', true)
                 handleStreamError(error, retryable, content, userMsg, aiMsg, chatRequestId)
             },
         },
@@ -245,6 +266,7 @@ export async function loadHistory() {
 export async function confirmClearHistory() {
     const ok = await confirmBox('清空所有对话？', '此操作将删除全部聊天记录，且无法恢复。')
     if (!ok) return
+    stopVoice()
     await API.clearHistory()
     chat.messages = []
     addSystemMessage('对话已清空')
@@ -252,7 +274,34 @@ export async function confirmClearHistory() {
     document.getElementById('message-input')?.focus()
 }
 
-/* ===== TTS：LRU 缓存 + 播放（模块级，Audio 无需响应式）===== */
+/* ===== 语音会话（状态机见 utils/speechSession.js）===== */
+
+/** 新建语音会话：先停掉上一条的音频与会话，避免两路声音叠加 */
+function _startSpeech(msg, options = {}) {
+    stopVoice()
+    return _speech.startSession(msg, options)
+}
+
+/** 合成失败提示：整个会话只在第一个失败段提示一次 */
+function _showSynthesisFailure(text) {
+    showToast('⚠️ 语音合成失败，请稍后重试', 'error')
+    console.warn('[TTS] streaming synthesis failed for:', text)
+}
+
+/** 获取某一段音频 URL：命中 LRU 直接复用，否则调用现有 OpenAI 兼容 TTS API */
+async function _getSpeechAudio(text, emotion = '') {
+    const cacheKey = emotion || ''
+    const cached = _getTTSUrl(text, cacheKey)
+    if (cached) return cached
+
+    // 后端 45s 超时，前端再给一小段兜底；请求异常由语音状态机按失败段处理
+    const result = await withTimeout(API.tts(text, emotion), 50000)
+    if (!result || !result.audio) return null
+
+    const url = _ttsUrl(result)
+    _putTTS(text, cacheKey, url)
+    return url
+}
 
 const _ttsCache = new Map()
 const _TTS_CACHE_MAX = 20
@@ -260,35 +309,12 @@ const _TTS_CACHE_MAX = 20
 let _currentAudio = null
 let _playingMsgId = null
 
-/** 为 AI 消息添加语音按钮并自动播放（done 后调用） */
-export async function playTTS(text, msg, emotion = '') {
+/** 重播旧回复：优先复用当轮的分段合成缓存，历史消息则按句重新合成 */
+export function replayTTS(msg) {
+    if (!msg?.content?.trim()) return
     msg.hasVoice = true
-    await _playTTSAudio(text, msg, emotion)
-}
-
-/** 从缓存或 API 获取音频并播放 */
-async function _playTTSAudio(text, msg, emotion = '') {
     stopVoice()
-    setPlaying(msg, true)
-
-    // 缓存键包含 emotion，避免同一文本在不同情绪下复用错误的语音
-    const cacheKey = emotion || ''
-    const cached = _getTTSUrl(text, cacheKey)
-    if (cached) return _playFromCache(cached, msg)
-
-    // TTS 超时兜底：后端 45s 超时，前端再给一小段缓冲，避免按钮无限"停止"
-    let result = await withTimeout(API.tts(text, emotion), 50000)
-    if (!result || !result.audio) {
-        setPlaying(msg, false)
-        showToast('⚠️ 语音合成失败，请稍后重试', 'error')
-        console.warn('[TTS] 未配置或请求失败，跳过语音播放')
-        return
-    }
-
-    // 生成 blob URL 并写入有界缓存，确保重播使用相同语音且不撑爆内存
-    const url = _ttsUrl(result)
-    _putTTS(text, cacheKey, url)
-    _playFromCache(url, msg)
+    _speech.replay(msg)
 }
 
 /** base64 + format → blob URL */
@@ -337,8 +363,9 @@ function setPlaying(msg, playing) {
     else if (msg) _playingMsgId = msg.id
 }
 
-/** 停止当前播放并把所有消息的播放态复位 */
+/** 停止当前播放、复位播放态，并让当前语音会话失效 */
 export function stopVoice() {
+    _speech.invalidate()
     if (_currentAudio && !_currentAudio.paused) _currentAudio.pause()
     _currentAudio = null
     if (_playingMsgId != null) {
@@ -350,20 +377,29 @@ export function stopVoice() {
 
 /** 从 blob URL 创建 Audio 并播放 */
 function _playFromCache(url, msg) {
-    // 只暂停旧音频，不复位播放态：调用方（_playTTSAudio）开头已经 stopVoice()
-    // 处理过上一条消息；这里若再调 stopVoice() 会把刚 setPlaying(true) 的当前
-    // 消息一起清掉，导致按钮永远不变"停止"、也无法再次点击停止
+    // 只暂停旧音频，不复位播放态：调用方（stopVoice/语音状态机播放循环）已处理
+    // 上一条消息；这里若再调 stopVoice() 会把刚 setPlaying(true) 的当前消息
+    // 一起清掉，导致按钮永远不变"停止"、也无法再次点击停止
     if (_currentAudio && !_currentAudio.paused) _currentAudio.pause()
-    const audio = new Audio(url)
-    const finish = () => {
-        setPlaying(msg, false)
-        _currentAudio = null
-    }
-    audio.onended = finish
-    audio.onerror = finish
-    audio.play().catch(finish)
-    _currentAudio = audio
-    return audio
+    return new Promise((resolve) => {
+        const audio = new Audio(url)
+        let settled = false
+        const finish = () => {
+            if (settled) return
+            settled = true
+            // 旧 Audio 的 pause 事件可能晚于新会话的 play；只清理自己的引用，
+            // 避免把正在播放的新音频从 stopVoice 可达状态里清掉。
+            if (_currentAudio === audio) _currentAudio = null
+            resolve()
+        }
+        audio.onended = finish
+        audio.onerror = finish
+        // 任何 pause() 都会 resolve 当前 Promise；语音播放循环在 await 之后
+        // 通过 isActive(token) 检查决定退出还是继续，此处不自行判断会话状态。
+        audio.onpause = finish
+        audio.play().catch(finish)
+        _currentAudio = audio
+    })
 }
 
 /** 音频格式 → MIME 类型 */
@@ -461,6 +497,7 @@ export function closeImageViewer() {
 
 export function toggleVoiceEnabled() {
     chat.voiceEnabled = !chat.voiceEnabled
+    if (!chat.voiceEnabled) stopVoice()
 }
 
 /* ===== AI 自动发图开关（工具栏 📷 checkbox）===== */

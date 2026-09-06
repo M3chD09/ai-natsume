@@ -47,6 +47,9 @@ jobs:
       - name: Install Electron dependencies
         run: npm install
 
+      - name: Run frontend tests
+        run: npm test
+
       - name: Build Electron app
         run: uv run python scripts/build.py --electron-only
 

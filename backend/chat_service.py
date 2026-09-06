@@ -247,12 +247,19 @@ async def phase1_stream(
             elif event["type"] == "tool_call":
                 tool_calls.append(event["tool_call"])
     except RuntimeError as e:
-        logger.warning("流式调用失败，回退到非流式模式: %s", type(e).__name__)
-        async for chunk in with_timeout(ctx.llm.chat_stream(messages, personality_text)):
-            first_pass_text, evt = accumulate_text_chunk(chunk, first_pass_text)
-            if evt:
-                yield evt
-        logger.info("[CHAT] fallback_done: len=%d", len(first_pass_text))
+        if first_pass_text:
+            logger.warning("流式调用在已有输出后失败，保留部分文本并跳过回退: %s", type(e).__name__)
+            # 不再回退重放（前端已显示部分文本），改为显式告知中断；
+            # 路由据此跳过后续阶段与存库，前端按可重试错误行收尾
+            result["interrupted"] = True
+            yield sse_event("error", "回复中断，请重试", retryable=True)
+        else:
+            logger.warning("流式调用失败，回退到非流式模式: %s", type(e).__name__)
+            async for chunk in with_timeout(ctx.llm.chat_stream(messages, personality_text)):
+                first_pass_text, evt = accumulate_text_chunk(chunk, first_pass_text)
+                if evt:
+                    yield evt
+            logger.info("[CHAT] fallback_done: len=%d", len(first_pass_text))
 
     result["text"] = first_pass_text
     result["tool_calls"] = tool_calls
@@ -596,6 +603,11 @@ async def stream_chat(
             yield event
         first_pass_text = phase1_result.get("text", "")
         tool_calls = phase1_result.get("tool_calls", [])
+
+        if phase1_result.get("interrupted"):
+            # 已有部分文本的流中断：不发 done、不存库（与其他错误路径一致），
+            # 避免截断回复被持久化成"完整回复"；重试复用同一 request_id 去重。
+            return
 
         # ----- Phase 2: 执行工具 -----
         phase2_events = await phase2_execute_tools(tool_calls, ctx, state)

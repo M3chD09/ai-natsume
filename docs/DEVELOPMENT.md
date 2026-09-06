@@ -7,7 +7,8 @@
 - **Python**: 3.12+ managed by [uv](https://docs.astral.sh/uv/)
 - **Dev install**: `uv sync --group dev` (installs pytest / ruff / mypy / pyinstaller)
 - **Run the app**: `uv run python run.py`
-- **Run tests**: `uv run pytest`
+- **Run Python tests**: `uv run pytest`
+- **Run frontend tests**: `npm test`
 - **Lint**: `uv run ruff check`
 - **Format**: `uv run ruff format .`
 - **Type check**: `uv run mypy`
@@ -46,6 +47,7 @@ natsume/
 │   │   ├── main.js    # Bootstrap: expressions → Live2DRenderer.configure → createApp → history/status
 │   │   ├── App.vue    # Layout root: Live2DStage + ChatPanel + modals
 │   │   ├── stores/    # reactive() singletons: chat.js / settings.js / ui.js
+│   │   ├── utils/     # Pure frontend logic: speech text splitting + speech session state machine
 │   │   └── components/
 │   │       ├── Live2DStage.vue / EmoteBar.vue
 │   │       ├── chat/  # ChatPanel / ChatToolbar / MessageList / MessageItem / InputArea / DrawDialog
@@ -79,7 +81,8 @@ natsume/
 ├── natsume_packaged.py # PyInstaller packaging entry
 ├── backend.spec       # PyInstaller build spec
 ├── run.py             # Dev startup entry
-└── tests/             # Tests
+├── tests/             # Python tests
+└── frontend/tests/    # Node tests for speech logic and chat-store integration
 ```
 
 ---
@@ -99,12 +102,12 @@ user message → phase1_stream (text + tool_calls)
              → save_reply + done event + [DONE]
 ```
 
-| Phase | Function                   | Role                                                 |
-| ----- | -------------------------- | ---------------------------------------------------- |
-| 1     | `phase1_stream()`          | Stream LLM output, collect text and tool calls       |
-| 2     | `phase2_execute_tools()`   | Dispatch tool calls via the `TOOL_HANDLERS` registry |
-| 3     | `phase3_regenerate_text()` | Second LLM pass if tools consumed the first pass     |
-| 4     | `phase4_generate_image()`  | Async image generation (120s timeout)                |
+| Phase | Function                   | Role                                                                                                                                                        |
+| ----- | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1     | `phase1_stream()`          | Stream LLM output, collect text and tool calls. A runtime error after partial output emits a retryable interruption and skips later phases plus persistence |
+| 2     | `phase2_execute_tools()`   | Dispatch tool calls via the `TOOL_HANDLERS` registry                                                                                                        |
+| 3     | `phase3_regenerate_text()` | Second LLM pass if tools consumed the first pass                                                                                                            |
+| 4     | `phase4_generate_image()`  | Async image generation (120s timeout)                                                                                                                       |
 
 - **Support modules split out of main.py**: `backend/app_context.py` (`AppContext` dataclass + `get_context`/`get_context_no_dep` DI), `backend/prompts.py` (`read_prompt_file`/`get_active_personality`), `backend/security.py` (`requires_auth`/`protect_remote_requests`/`validate_upstream_url`), `backend/image/persist.py` (`persist_image`/`save_image_and_record`).
 - **SSE format**: `{"type": "text|done|error|image_pending|image|image_error|expression", "content": ...}`
@@ -118,13 +121,15 @@ The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/main.js`                    | Bootstrap — expressions fetch → `Live2DRenderer.configure()` → `createApp(App).mount('#app')` → loadHistory / status check (`checkStatus()` opens the setup wizard when LLM isn't configured)                                                                                                                                        |
 | `src/App.vue`                    | Layout root — Live2DStage + ChatPanel + modals (incl. SetupWizardModal)                                                                                                                                                                                                                                                              |
-| `src/stores/chat.js`             | Messages array, SSE streaming handlers, TTS LRU cache (20 blob URLs), draw dialog & image viewer state                                                                                                                                                                                                                               |
+| `src/stores/chat.js`             | Messages array, SSE streaming handlers, speech session wiring, TTS LRU cache (20 blob URLs), draw dialog & image viewer state                                                                                                                                                                                                        |
 | `src/stores/settings.js`         | Settings form (JSON deep-clone of `currentData` as editable copy — not `structuredClone`, which throws DataCloneError on reactive Proxies; save deep-merges back preserving unshown fields), memory tab data, connection-status overview (`fetchStatus`/`normalizeStatus`), setup-wizard state + `openSetupWizard`/`saveSetupWizard` |
 | `src/stores/ui.js`               | Promise-based `confirmBox()` dialog state, personality-modal visibility                                                                                                                                                                                                                                                              |
 | `src/components/Live2DStage.vue` | Wraps `Live2DRenderer` (configure done in main.js; `init()` in onMounted; container/canvas IDs unchanged), embeds `EmoteBar` underneath                                                                                                                                                                                              |
 | `src/components/chat/*`          | ChatPanel / ChatToolbar / MessageList (smart scroll) / MessageItem / InputArea / DrawDialog                                                                                                                                                                                                                                          |
 | `src/components/modals/*`        | SettingsModal (5 tabs, all mounted with v-show; pinned top status+tabs over a scrollable form body) + tabs/LLM·Image·Tts·Logging·Memory, SetupWizardModal (3-step first-run LLM setup), PersonalityModal, ImageViewer, ConfirmDialog                                                                                                 |
 | `src/components/fields/*`        | Setting field components: FieldShell / TextField / SelectField / NumberField / CheckboxField / ModelField (fetch-models state machine) / SizeField / VoiceMapField / AdvancedSection (collapsible region)                                                                                                                            |
+| `src/utils/speechSession.js`     | Pure speech-session state machine: sentence queueing, synthesis prefetch, replay, invalidation, and playing-state callbacks                                                                                                                                                                                                          |
+| `src/utils/speechText.js`        | Pure sentence segmentation for streamed TTS, including CJK/English punctuation, newlines, and decimal handling                                                                                                                                                                                                                       |
 | `js/api.js`                      | `API` — HTTP + SSE client (framework-agnostic, kept vanilla)                                                                                                                                                                                                                                                                         |
 | `js/live2d.js`                   | `Live2DRenderer` — PixiJS Live2D rendering, web/mascot dual-mode (kept vanilla)                                                                                                                                                                                                                                                      |
 | `js/toast.js`                    | `Toast`/`showToast` — toast notifications (kept vanilla)                                                                                                                                                                                                                                                                             |
@@ -134,7 +139,7 @@ The chat window is a Vue 3 app (Composition API, `<script setup>` SFCs, plain JS
 
 - Emotion mapping: `EMOTE_MAP` in live2d.js (emotion id → exp3 filename, hardcoded) ↔ `emotionsConfig` in desktop/main.js, the latter populated dynamically by `loadEmotions()` from `GET /api/expressions` — not a hardcoded constant (unlike EMOTE_MAP).
 - **Emotion single source of truth**: `GET /api/expressions` (driven by `EXPRESSIONS` in `backend/tools.py`), consumed by the desktop context menu, `EmoteBar.vue`, and the settings voice_map.
-- Streaming: SSE chunks append to a reactive message's `content` string — Vue patches just that message's text node.
+- Streaming: SSE chunks append to a reactive message's `content` string — Vue patches just that message's text node. Voice-enabled replies feed the same chunks into the speech session, so playback can start sentence-by-sentence while generation continues.
 - Smart scroll: MessageList watches the last message's content and only follows when within 100px of the bottom.
 
 ### Desktop (Electron)
@@ -244,7 +249,7 @@ Build artifacts:
 - `dist/backend/natsume-backend.exe` — standalone Python backend EXE
 - `dist/electron/AI Natsume Setup x.x.x.exe` — NSIS installer
 
-> **Releases:** CI (`build.yml`) runs pytest first, then builds; on a `v*` tag it creates a **draft** GitHub Release with `AI-Natsume-Setup-<version>.exe` — publishing is manual.
+> **Releases:** CI (`build.yml`) runs pytest and the backend build, then frontend tests and the Electron installer build; on a `v*` tag it creates a **draft** GitHub Release with `AI-Natsume-Setup-<version>.exe` — publishing is manual.
 
 ### Packaged architecture
 

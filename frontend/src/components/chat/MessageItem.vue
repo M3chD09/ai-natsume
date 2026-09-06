@@ -1,7 +1,7 @@
 <script setup>
 /** 单条消息：气泡 / 图片 / 错误行+重试 / 语音按钮 */
 import { API } from '../../../js/api.js'
-import { retryFailed, stopVoice, playTTS, openImageViewer } from '../../stores/chat.js'
+import { retryFailed, stopVoice, replayTTS, openImageViewer } from '../../stores/chat.js'
 
 const props = defineProps({
     msg: { type: Object, required: true },
@@ -21,7 +21,7 @@ async function onVoiceClick() {
         stopVoice()
         return
     }
-    await playTTS(props.msg.content, props.msg)
+    await replayTTS(props.msg)
 }
 </script>
 
@@ -52,7 +52,7 @@ async function onVoiceClick() {
             </button>
         </div>
         <button
-            v-if="msg.hasVoice && !msg.typing"
+            v-if="(msg.hasVoice && !msg.typing) || msg.voicePlaying"
             class="msg-voice-btn"
             :class="{ playing: msg.voicePlaying }"
             @click="onVoiceClick"

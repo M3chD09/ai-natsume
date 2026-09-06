@@ -23,6 +23,7 @@
 - Single root `package.json` + `node_modules` (Vite / Electron / electron-builder / js-yaml)
 - Dev (HMR + Electron + backend): `npm run dev`
 - Build frontend only: `npm run build` (→ `dist/frontend/`, served by the backend at `/`)
+- Run frontend tests: `npm test`
 - Package installer: `npm run dist` (requires `dist/backend/` to exist first, which embeds `dist/frontend/`)
 - Format frontend (JS/Vue/CSS/HTML/JSON/YAML/MD): `npm run format`; check only: `npm run format:check`
 
@@ -32,7 +33,7 @@
 
 - **Main entry**: `backend/main.py` — app assembly layer only (~183 lines): creates the FastAPI app, registers `protect_remote_requests` middleware, `include_router`s the 5 APIRouters from `backend/routers/`, owns `lifespan` (init/shutdown), static mounting, and the `run()` entry. It re-exports `AppContext`/`get_context`/`get_context_no_dep`/`ChatRequest` so tests can keep importing from `backend.main`.
 - **Chat service**: `backend/chat_service.py` — the full chat business layer: `stream_chat()` generator (request_id dedup → 4-phase pipeline → save reply → memory extract → done/error/[DONE]; client aborts are caught via `except asyncio.CancelledError` and rolled back in a separate task `rollback_turn()` using `Database.delete_messages_after()`), tool registry `TOOL_HANDLERS` (+ `ToolExecContext`, `handle_*`), SSE helpers (`sse_event`, `classify_chat_error`), message/tool assembly (`build_messages`, `build_tools`), and the 4-phase functions:
-    1. `phase1_stream()` — LLM streaming + tool call collection
+    1. `phase1_stream()` — LLM streaming + tool call collection; after partial text, a runtime error emits a retryable interruption, marks the turn interrupted, and skips later phases/persistence
     2. `phase2_execute_tools()` — tool dispatch via `TOOL_HANDLERS` registry
     3. `phase3_regenerate_text()` — second pass if tools consumed the first pass (passes `tools` to `chat_stream`; required by the Google adapter so FunctionResponse has a matching declaration)
     4. `phase4_generate_image()` — async image generation
@@ -52,7 +53,8 @@
 - `frontend/mascot.html` — mascot entry (Vite second page), entry module `/js/mascot-renderer.js`; **stays vanilla JS** (no UI state, Vue adds nothing)
 - `frontend/public/` — static assets copied verbatim (`assets/live2d/*` vendored libs + `rlmlr/` model, `favicon.ico`); model/expression URLs fetched at runtime resolve to `/assets/...`
 - `frontend/src/main.js` — bootstrap: fetch expressions → `Live2DRenderer.configure()` → `createApp(App).mount('#app')` → loadHistory + status check (`checkStatus()` opens the setup wizard when the LLM API key isn't configured — `llm_configured === false`)
-- `frontend/src/stores/` — plain `reactive()` singleton stores (no Pinia): `chat.js` (messages/SSE streaming/TTS LRU cache/draw dialog/image viewer), `settings.js` (form state: JSON deep-clone of `currentData` as editable copy — not `structuredClone`, which throws DataCloneError on reactive Proxies; tabs remount per open via a `formVersion` `:key` and stay mounted with v-show across tab switches; `fetchStatus()`/`normalizeStatus()` drive the settings-modal connection-status overview; setup-wizard state + `openSetupWizard`/`saveSetupWizard`), `ui.js` (`confirmBox()` promise-based confirm dialog + personality-modal visibility)
+- `frontend/src/stores/` — plain `reactive()` singleton stores (no Pinia): `chat.js` (messages/SSE streaming/speech session wiring/TTS LRU cache/draw dialog/image viewer), `settings.js` (form state: JSON deep-clone of `currentData` as editable copy — not `structuredClone`, which throws DataCloneError on reactive Proxies; tabs remount per open via a `formVersion` `:key` and stay mounted with v-show across tab switches; `fetchStatus()`/`normalizeStatus()` drive the settings-modal connection-status overview; setup-wizard state + `openSetupWizard`/`saveSetupWizard`), `ui.js` (`confirmBox()` promise-based confirm dialog + personality-modal visibility)
+- `frontend/src/utils/` — pure frontend logic: `speechText.js` (sentence segmentation for streamed TTS), `speechSession.js` (speech session state machine for queueing, prefetch, replay, and invalidation)
 - `frontend/src/components/` — SFCs reusing the global style.css classes for visual parity: `Live2DStage.vue` (wraps live2d.js via onMounted; container/canvas IDs unchanged), `EmoteBar.vue`, `chat/*` (ChatPanel/ChatToolbar/MessageList/MessageItem/InputArea/DrawDialog), `modals/*` (SettingsModal + 5 tabs/SetupWizardModal/PersonalityModal/ImageViewer/ConfirmDialog), `fields/*` (FieldShell/TextField/SelectField/NumberField/CheckboxField/ModelField with fetch-models state machine/SizeField/VoiceMapField/AdvancedSection collapsible region)
 - `frontend/js/api.js` (HTTP + SSE client), `live2d.js` (`Live2DRenderer`, web/mascot dual-mode), `toast.js`, `mascot-renderer.js` — kept vanilla and framework-agnostic; imported directly by stores/components
 - Emotion mapping: `EMOTE_MAP` in live2d.js ↔ `emotionsConfig` in desktop/main.js (populated dynamically by `loadEmotions()` from `GET /api/expressions`, not a hardcoded constant)
@@ -132,8 +134,8 @@
 
 ### Testing
 
-- Tests live in `tests/`
-- Run: `uv run pytest`
+- Python tests live in `tests/`; run `uv run pytest`
+- Frontend tests live in `frontend/tests/`; run `npm test`
 - Test scripts in `scripts/` for manual LLM tool call testing
 
 ## Event Flow: SSE Chat Stream
@@ -145,6 +147,8 @@ user message → phase1_stream (text + tool_calls)
              → phase4_generate_image (image_pending → image/image_error)
              → save_reply + done event + [DONE]
 ```
+
+If phase 1 fails after partial text has streamed, `stream_chat()` returns after the retryable error event without executing later phases, saving the reply, or emitting `done`.
 
 ## Config Priority
 

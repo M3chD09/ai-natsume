@@ -5,9 +5,10 @@
 这是 Gemini 适配器在含 FunctionResponse 消息的轮次必需的（否则 API 拒绝）。
 """
 
+import json
 from types import SimpleNamespace
 
-from backend.chat_service import ToolExecContext, phase3_regenerate_text
+from backend.chat_service import ToolExecContext, phase1_stream, phase3_regenerate_text
 
 
 class _FakeLLM:
@@ -80,6 +81,34 @@ async def test_phase3_skipped_when_first_pass_has_text():
     assert reply == "已经有文本了"
     assert events == []
     assert fake.last_tools is None  # 未触发第二轮，不会调用 chat_stream
+
+
+async def test_phase1_partial_stream_emits_error_without_fallback():
+    """已流出部分文本时，RuntimeError 不能触发整段重放，且要显式告知前端中断。"""
+
+    class _PartialRuntimeLLM:
+        async def chat_stream_with_tools(self, messages, tools, personality=""):
+            yield {"type": "text", "content": "第一句。"}
+            raise RuntimeError("stream interrupted")
+
+        async def chat_stream(self, messages, personality="", tools=None):
+            raise AssertionError("fallback must not replay already streamed text")
+
+    result: dict = {}
+    events = []
+    ctx = SimpleNamespace(llm=_PartialRuntimeLLM())
+    async for event in phase1_stream(ctx, [], [], "persona", result):
+        events.append(event)
+
+    assert len(events) == 2
+    payload = json.loads(events[0][len("data: ") :])
+    assert payload["type"] == "text"
+    assert payload["content"] == "第一句。"
+    err = json.loads(events[1][len("data: ") :])
+    assert err["type"] == "error"
+    assert err["retryable"] is True
+    assert result["text"] == "第一句。"
+    assert result["interrupted"] is True
 
 
 # ========== Phase 2：工具执行 ==========
