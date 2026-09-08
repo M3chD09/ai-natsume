@@ -13,6 +13,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -107,7 +108,7 @@ async def check_api_reachable() -> bool:
                 return True
         except httpx.ConnectError:
             continue
-        except httpx.TimeoutError:
+        except httpx.TimeoutException:
             continue
         except Exception:
             continue
@@ -175,7 +176,7 @@ async def check_tool_api_nonstream() -> bool:
                 print(f"       响应: {resp.text[:300]}")
                 return False
 
-    except httpx.TimeoutError:
+    except httpx.TimeoutException:
         _print_step(False, "请求超时")
         return False
     except Exception as e:
@@ -204,8 +205,8 @@ async def check_tool_api_stream() -> bool:
         "stream": True,
     }
 
-    tool_call_buffers = {}
-    text_chunks = []
+    tool_call_buffers: dict[int, dict[str, Any]] = {}
+    text_chunks: list[str] = []
     chunk_count = 0
 
     try:
@@ -286,7 +287,7 @@ async def check_tool_api_stream() -> bool:
         )
         return True
 
-    except httpx.TimeoutError:
+    except httpx.TimeoutException:
         _print_step(False, "流式请求超时")
         return False
     except Exception as e:

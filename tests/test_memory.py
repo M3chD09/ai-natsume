@@ -5,11 +5,14 @@ MemoryExtractor（LLM 输出解析）、MemoryService（编排：注入去重 / 
 滚动摘要折叠 / 节流）。
 """
 
+from collections.abc import AsyncGenerator, AsyncIterator
+
 import aiosqlite
 import pytest
 
 from backend.config import MemoryConfig
 from backend.database import Database
+from backend.llm.base import BaseLLM, LLMStreamEvent
 from backend.memory.extractor import MemoryExtractor
 from backend.memory.retriever import KeywordRetriever
 from backend.memory.service import (
@@ -32,7 +35,7 @@ class _ConnDB:
 
 
 @pytest.fixture
-async def store() -> MemoryStore:
+async def store() -> AsyncGenerator[MemoryStore, None]:
     conn = await aiosqlite.connect(":memory:")
     conn.row_factory = aiosqlite.Row
     s = MemoryStore(_ConnDB(conn))
@@ -151,10 +154,26 @@ class TestKeywordRetriever:
         assert any("コーヒー" in h.content for h in hits2)
 
 
-class _MockLLM:
+class _MockLLM(BaseLLM):
     def __init__(self, response: str) -> None:
         self._response = response
         self.last_messages = None
+
+    async def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        personality: str = "",
+        tools: list[dict] | None = None,
+    ) -> AsyncIterator[str]:
+        yield ""
+
+    async def chat_stream_with_tools(
+        self,
+        messages: list[dict[str, str]],
+        tools: list[dict],
+        personality: str = "",
+    ) -> AsyncIterator[LLMStreamEvent]:
+        yield {"type": "text", "content": self._response}
 
     async def chat_complete(self, messages, personality: str = "", temperature: float | None = None) -> str:
         self.last_messages = messages

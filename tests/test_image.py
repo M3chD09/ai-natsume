@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from typing import Any, cast
 
 import httpx
 
@@ -32,20 +33,20 @@ class TestIsRetryable:
     def test_openai_api_connection_error_retryable(self) -> None:
         from openai import APIConnectionError
 
-        assert _is_retryable(APIConnectionError(request=httpx.Request("POST", "https://x"))) is True
+        assert _is_retryable(APIConnectionError(request=cast(Any, httpx.Request("POST", "https://x")))) is True
 
     def test_openai_internal_server_error_retryable(self) -> None:
         from openai import InternalServerError
 
         req = httpx.Request("POST", "https://x")
         resp = httpx.Response(500, request=req)
-        assert _is_retryable(InternalServerError(message="boom", response=resp, body=None)) is True
+        assert _is_retryable(InternalServerError(message="boom", response=cast(Any, resp), body=None)) is True
 
     def test_openai_api_timeout_not_retryable(self) -> None:
         """APITimeoutError 继承 APIConnectionError，但按类名判断应落入不重试"""
         from openai import APITimeoutError
 
-        assert _is_retryable(APITimeoutError(request=httpx.Request("POST", "https://x"))) is False
+        assert _is_retryable(APITimeoutError(request=cast(Any, httpx.Request("POST", "https://x")))) is False
 
 
 class TestAgnesImageGenerator:

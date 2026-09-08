@@ -72,6 +72,8 @@ class Moc3:
         self.path = path
         with open(path, "rb") as f:
             self.data = f.read()
+        self._param_ids_cache: list[str] | None = None
+        self._param_ids_section_off: int | None = None
         self._parse_header()
         self._collect_strings()
         self._find_sections()
@@ -132,7 +134,7 @@ class Moc3:
         优先匹配同时含 'ParamAngleX' 与 'ParamMouthOpenY'（标准参数必含）的段;
         否则退化为取最长的段。
         """
-        if getattr(self, "_param_ids_cache", None) is not None:
+        if self._param_ids_cache is not None:
             return self._param_ids_cache
         chosen: list[tuple[int, str]] | None = None
         for sec in self._slotted_sections:
@@ -143,8 +145,9 @@ class Moc3:
         if chosen is None:
             chosen = max(self._slotted_sections, key=len, default=[])
         self._param_ids_section_off = chosen[0][0] if chosen else None
-        self._param_ids_cache = [s for _, s in chosen]
-        return self._param_ids_cache
+        param_ids = [s for _, s in chosen]
+        self._param_ids_cache = param_ids
+        return param_ids
 
     def _section_by_names(self, prefix: str) -> list[str]:
         """取「全 members 前缀匹配」的最长槽位段; 若该前缀的最大完整段明显
