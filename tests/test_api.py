@@ -50,6 +50,11 @@ class _FakeLLM:
         for c in self._chunks:
             yield c
 
+    async def chat_complete(self, messages, personality="", temperature=None):
+        if self._error:
+            raise self._error
+        return "".join(self._chunks)
+
 
 def _sse_events(text: str) -> list[dict]:
     """把 SSE body 解析成事件 dict 列表"""
@@ -328,3 +333,102 @@ class TestMemoryImportExport:
             json={"version": 1, "memories": [{"content": "x", "kind": "bogus", "importance": 0.5}]},
         )
         assert resp.status_code == 422
+
+
+class _FakeTTS:
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self._error = error
+
+    async def synthesize(self, text, voice=None):
+        if self._error:
+            raise self._error
+        return {"audio": "ZmFrZQ==", "format": "mp3"}
+
+
+class TestDiagnostics:
+    """POST /api/diagnostics/check — 三项服务连通性检测"""
+
+    @pytest.fixture(autouse=True)
+    def _clean_config(self, monkeypatch):
+        """探测用的 Key 一律用 monkeypatch 注入，避免泄漏到后续测试"""
+        from backend.config import config
+
+        monkeypatch.setattr(config.llm, "api_key", "", raising=False)
+        monkeypatch.setattr(config.image, "api_key", "", raising=False)
+        monkeypatch.setattr(config.tts, "api_key", "", raising=False)
+
+    def test_all_ok(self, ctx, monkeypatch):
+        ctx.llm = _FakeLLM(["ok"])
+        ctx.tts = _FakeTTS()
+        monkeypatch.setattr(config.llm, "api_key", "sk-test-llm")
+        monkeypatch.setattr(config.image, "api_key", "sk-test-img")
+        monkeypatch.setattr(config.tts, "api_key", "sk-test-tts")
+
+        async def fake_get(self, url, **kw):
+            return httpx.Response(200, json={"data": []})
+
+        monkeypatch.setattr("backend.routers.misc.httpx.AsyncClient.get", fake_get)
+        client = _new_client(ctx)
+        resp = client.post("/api/diagnostics/check")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["llm"]["ok"] is True
+        assert data["image"]["ok"] is True
+        assert data["tts"]["ok"] is True
+
+    def test_llm_error_hint(self, ctx):
+        ctx.llm = _FakeLLM(["ok"], error=RuntimeError("boom"))
+        ctx.tts = _FakeTTS()
+        client = _new_client(ctx)
+        resp = client.post("/api/diagnostics/check")
+        data = resp.json()
+        assert data["llm"]["ok"] is False
+        assert data["llm"]["hint"]
+        # Image not configured → clear hint
+        assert data["image"]["ok"] is False
+        assert "Key" in data["image"]["hint"]
+
+    def test_image_without_model_list_is_not_a_fault(self, ctx, monkeypatch):
+        """未实现 /models 的画图中转不能报成服务故障（画图走 /images/generations）。"""
+
+        async def fake_get(self, url, **kw):
+            return httpx.Response(404)
+
+        monkeypatch.setattr(config.image, "api_key", "sk-test-img")
+        monkeypatch.setattr(config.image, "base_url", "https://relay.invalid")
+        monkeypatch.setattr("backend.routers.misc.httpx.AsyncClient.get", fake_get)
+        data = _new_client(ctx).post("/api/diagnostics/check").json()
+        assert data["image"]["ok"] is True
+        assert data["image"]["code"] == "unverified"
+
+    def test_image_checks_both_model_list_addresses(self, ctx, monkeypatch):
+        """与 /api/models/list 同一套地址约定：裸地址与 /v1 都试。"""
+        seen: list[str] = []
+
+        async def fake_get(self, url, **kw):
+            seen.append(url)
+            return httpx.Response(200 if url.endswith("/v1/models") else 404)
+
+        monkeypatch.setattr(config.image, "api_key", "sk-test-img")
+        monkeypatch.setattr(config.image, "base_url", "https://relay.invalid")
+        monkeypatch.setattr("backend.routers.misc.httpx.AsyncClient.get", fake_get)
+        data = _new_client(ctx).post("/api/diagnostics/check").json()
+        assert data["image"]["ok"] is True
+        assert seen == ["https://relay.invalid/models", "https://relay.invalid/v1/models"]
+
+    def test_keyless_services_are_not_probed(self, ctx):
+        """没填 Key 的服务不发真实请求，也不标成连接异常。"""
+        ctx.llm = _FakeLLM(["ok"])
+        ctx.tts = _FakeTTS()
+        data = _new_client(ctx).post("/api/diagnostics/check").json()
+        assert data["llm"]["code"] == "not_configured"
+        assert data["tts"]["code"] == "not_configured"
+        assert data["image"]["code"] == "not_configured"
+
+    def test_llm_not_loaded(self, ctx):
+        ctx.llm = None
+        client = _new_client(ctx)
+        resp = client.post("/api/diagnostics/check")
+        data = resp.json()
+        assert data["llm"]["ok"] is False
+        assert data["llm"]["code"] == "not_loaded"

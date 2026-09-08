@@ -6,12 +6,14 @@ import SelectField from '../../fields/SelectField.vue'
 import NumberField from '../../fields/NumberField.vue'
 import VoiceMapField from '../../fields/VoiceMapField.vue'
 import AdvancedSection from '../../fields/AdvancedSection.vue'
+import PresetBanner from '../../fields/PresetBanner.vue'
 
 const { form, restartRequired } = useSettingsForm()
 </script>
 
 <template>
     <div>
+        <PresetBanner section="tts" />
         <TextField
             v-model="form.tts.api_key"
             label="API Key"

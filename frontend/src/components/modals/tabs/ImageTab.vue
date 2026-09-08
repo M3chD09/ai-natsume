@@ -6,6 +6,7 @@ import SelectField from '../../fields/SelectField.vue'
 import NumberField from '../../fields/NumberField.vue'
 import CheckboxField from '../../fields/CheckboxField.vue'
 import ModelField from '../../fields/ModelField.vue'
+import PresetBanner from '../../fields/PresetBanner.vue'
 import SizeField from '../../fields/SizeField.vue'
 import AdvancedSection from '../../fields/AdvancedSection.vue'
 
@@ -16,6 +17,7 @@ const SIZE_PRESETS = ['1024x1024', '1792x1024', '1024x1792', '512x512', '512x768
 
 <template>
     <div>
+        <PresetBanner section="image" />
         <SelectField
             v-model="form.image.type"
             label="图片服务"

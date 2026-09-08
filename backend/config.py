@@ -130,6 +130,12 @@ class ServerConfig(BaseModel):
     auth_token: str = Field(default="", max_length=512)
 
 
+class PresetConfig(BaseModel):
+    """Remote preset config source (built-in shared service endpoints)."""
+
+    url: str = ""  # empty = preset disabled; env NATSUME_PRESET_URL overrides
+
+
 class TTSConfig(BaseModel):
     """TTS 配置"""
 
@@ -178,6 +184,7 @@ class AppConfig(BaseModel):
     image: ImageConfig = Field(default_factory=ImageConfig)
     tts: TTSConfig = Field(default_factory=TTSConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
+    preset: PresetConfig = Field(default_factory=PresetConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
 
@@ -224,6 +231,8 @@ _ENV_KEY_MAP: dict[str, str] = {
     "NATSUME_SERVER_PORT": "server.port",
     "NATSUME_SERVER_STATIC_DIR": "server.static_dir",
     "NATSUME_SERVER_AUTH_TOKEN": "server.auth_token",
+    # ---- Preset ----
+    "NATSUME_PRESET_URL": "preset.url",
     # ---- Logging ----
     "NATSUME_LOG_LEVEL": "logging.level",
     "NATSUME_LOG_FILE": "logging.log_file",

@@ -271,10 +271,15 @@ def save_settings(raw: dict[str, Any]) -> dict[str, Any]:
     validated = AppConfig.model_validate(candidate).model_dump()
     runtime_data = validated
     persisted = deepcopy(runtime_data)
+    # 身份字段的去留由「保存后是否仍在使用内置 Key」决定，两处裁剪必须用同一份计划，
+    # 否则变更检测会把内置值误报成用户改动。
+    ephemeral = _preset_ephemeral_fields(persisted, current)
+    _drop_preset_identity(persisted, ephemeral)
     persisted.pop("data_dir", None)
 
     # data_dir 是启动期配置，不参与网页设置的变更检测或持久化。
-    current_for_compare = dict(current)
+    current_for_compare = deepcopy(current)
+    _drop_preset_identity(current_for_compare, ephemeral)
     current_for_compare.pop("data_dir", None)
     changed = _detect_changes(persisted, current_for_compare)
     can_apply = [k for k in changed if k not in _RESTART_REQUIRED_KEYS]
@@ -312,6 +317,91 @@ def save_settings(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def clear_section_overrides(section: str) -> None:
+    """Remove a section's identity fields from settings.json (restore-preset step 1).
+
+    Clears only the identity fields (api_key / base_url / model_name / etc.)
+    so that preset fill-empty can take over.  Other tuning params in the
+    section (e.g. temperature, voice_map) are left untouched.
+    """
+    from backend.preset import _SECTION_FIELDS
+
+    settings_path = _settings_path()
+    if not os.path.exists(settings_path):
+        return
+    try:
+        with open(settings_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning("读取 settings.json 失败: %s", type(e).__name__)
+        return
+
+    section_data = data.get(section)
+    if not isinstance(section_data, dict):
+        return
+    for field in _SECTION_FIELDS.get(section, []):
+        section_data.pop(field, None)
+    # Also clear api_key in case it fell back to plaintext in settings.json.
+    section_data.pop("api_key", None)
+
+    try:
+        with open(settings_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError as e:
+        logger.warning("写入 settings.json 失败: %s", type(e).__name__)
+
+
+def _preset_ephemeral_fields(data: dict[str, Any], current: dict[str, Any]) -> dict[str, list[str]]:
+    """Identity fields that a section's preset will re-supply on the next start.
+
+    While a section still runs on the shared builtin key, persisting those fields
+    would freeze that key into settings.json / the keyring, so a later remote key
+    rotation gets ignored.  Once the submitted key is the user's own, the section
+    is user-owned again: nothing may be dropped, or the relay address and model
+    silently revert to the shipped defaults on the next start.
+
+    Returns:
+        section → list of field names to keep out of the persisted config.
+    """
+    from backend.preset import PRESET_SECTIONS, get_preset_api_key, get_preset_identity_fields
+
+    plan: dict[str, list[str]] = {}
+    for section in PRESET_SECTIONS:
+        shared_key = get_preset_api_key(section)
+        data_section = data.get(section)
+        current_section = current.get(section)
+        if not shared_key or not isinstance(data_section, dict) or not isinstance(current_section, dict):
+            continue
+        if data_section.get("api_key", "") != shared_key:
+            continue  # user owns this section now — persist every field
+        keep = [
+            field
+            for field in get_preset_identity_fields(section)
+            if field in data_section and data_section[field] == current_section.get(field)
+        ]
+        if keep:
+            plan[section] = keep
+    return plan
+
+
+def _drop_preset_identity(data: dict[str, Any], plan: dict[str, list[str]]) -> None:
+    """Delete the planned (section, field) entries from a config dict in place."""
+    for section, fields in plan.items():
+        section_data = data.get(section)
+        if not isinstance(section_data, dict):
+            continue
+        for field in fields:
+            section_data.pop(field, None)
+
+
+def delete_section_secret(path: str) -> None:
+    """Delete a keyring entry for a sensitive field (restore-preset step 2)."""
+    try:
+        set_secret(path, "")
+    except SecretStoreError as e:
+        logger.warning("删除凭据失败 %s: %s", path, type(e).__name__)
+
+
 def save_auto_image_setting(enabled: bool) -> None:
     """持久化 AI 自动发图开关到 settings.json，并同步到运行中的 config
 
@@ -329,6 +419,7 @@ def save_auto_image_setting(enabled: bool) -> None:
     settings_path = _settings_path()
     os.makedirs(os.path.dirname(settings_path), exist_ok=True)
     persisted = deepcopy(config_data)
+    _drop_preset_identity(persisted, _preset_ephemeral_fields(persisted, config_data))
     _save_secrets_and_strip(persisted)
     with open(settings_path, "w", encoding="utf-8") as f:
         json.dump(persisted, f, ensure_ascii=False, indent=2)

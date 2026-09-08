@@ -139,6 +139,13 @@ server:
   # 环境变量: NATSUME_SERVER_AUTH_TOKEN
   auth_token: ""
 
+# ============ 内置配置下发（可选） ============
+# 打包版启动时向该地址拉取共享服务配置（LLM/图片/语音的地址 + Key），
+# 用户零配置开箱即用；用户自己的设置优先于下发值。
+# 环境变量: NATSUME_PRESET_URL
+preset:
+  url: ""
+
 # ============ 长期记忆配置 ============
 memory:
   # 记忆系统总开关。环境变量: NATSUME_MEMORY_ENABLED

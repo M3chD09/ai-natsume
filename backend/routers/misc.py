@@ -1,5 +1,6 @@
 """杂项路由 — TTS、历史、系统提示词模式、表情列表、服务状态"""
 
+import asyncio
 import logging
 
 import httpx
@@ -187,4 +188,134 @@ async def status(
         "llm_configured": bool(getattr(config.llm, "api_key", "").strip()),
         "image_configured": bool(getattr(config.image, "api_key", "").strip()),
         "tts_configured": bool(getattr(config.tts, "api_key", "").strip()),
+        # Where each section's effective api_key came from: builtin / user / none
+        "llm_source": _source("llm"),
+        "image_source": _source("image"),
+        "tts_source": _source("tts"),
     }
+
+
+def _source(section: str) -> str:
+    from backend.preset import get_source
+
+    return get_source(section)
+
+
+@router.post("/api/diagnostics/check")
+async def diagnostics_check(ctx: AppContext = Depends(get_context)):
+    """Connection check for all three services (LLM / image / TTS).
+
+    Each check returns {"ok": bool, "code": str, "hint": str}.
+    LLM uses a short completion; TTS uses a short synthesis; image only
+    fetches the model list (no expensive generation request).
+    """
+    return {
+        "llm": await _check_llm(ctx),
+        "image": await _check_image(),
+        "tts": await _check_tts(ctx),
+    }
+
+
+async def _check_llm(ctx: AppContext) -> dict:
+    if not ctx.llm:
+        return {"ok": False, "code": "not_loaded", "hint": "LLM 未加载，请检查设置"}
+    if not getattr(config.llm, "api_key", "").strip():
+        return {"ok": False, "code": "not_configured", "hint": "对话接口未配置 API Key"}
+    try:
+        await asyncio.wait_for(
+            ctx.llm.chat_complete([{"role": "user", "content": "hi"}], temperature=0.0),
+            timeout=15.0,
+        )
+        return {"ok": True, "code": "", "hint": ""}
+    except TimeoutError:
+        return {"ok": False, "code": "timeout", "hint": "连接超时，请检查网络或接口地址"}
+    except Exception as e:
+        code, hint = _classify_error(e)
+        return {"ok": False, "code": code, "hint": hint}
+
+
+async def _check_image() -> dict:
+    api_key = getattr(config.image, "api_key", "")
+    if not api_key.strip():
+        return {"ok": False, "code": "not_configured", "hint": "图片接口未配置 API Key"}
+    headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+            for url in _model_list_urls(config.image.base_url):
+                resp = await client.get(url, headers=headers)
+                status_code = resp.status_code
+                if status_code == 200:
+                    return {"ok": True, "code": "", "hint": ""}
+                if status_code in (401, 403):
+                    return {"ok": False, "code": "auth", "hint": "图片接口 Key 无效，请检查设置"}
+                if status_code == 429:
+                    return {"ok": False, "code": "rate_limit", "hint": "请求过于频繁，请稍后重试"}
+                if status_code >= 500:
+                    return {"ok": False, "code": "server", "hint": "图片服务端错误，请稍后重试"}
+                # 其余状态（404 / 405 / 重定向…）只说明该地址没有模型列表，换下一个候选
+    except httpx.ConnectError:
+        return {"ok": False, "code": "network", "hint": "无法连接图片服务，请检查网络或地址"}
+    except httpx.TimeoutException:
+        return {"ok": False, "code": "timeout", "hint": "图片接口连接超时，请检查网络"}
+    except Exception as e:
+        code, hint = _classify_error(e)
+        return {"ok": False, "code": code, "hint": hint}
+    # 所有候选地址都没有模型列表：只能说明该服务未实现 /models（画图走
+    # /images/generations），据此判定「服务异常」会误报，按未验证处理。
+    return {"ok": True, "code": "unverified", "hint": ""}
+
+
+def _model_list_urls(base_url: str) -> list[str]:
+    """模型列表探测地址：先按生成请求实际使用的 base_url，再试 /v1 变体。
+
+    与 /api/models/list 保持同一套地址约定（该接口同样会在 /v1 与裸地址间回退），
+    否则两处对同一个可用服务会给出相反结论。
+    """
+    trimmed = base_url.rstrip("/")
+    if trimmed.endswith("/v1"):
+        candidates = [trimmed, trimmed[: -len("/v1")].rstrip("/")]
+    else:
+        candidates = [trimmed, f"{trimmed}/v1"]
+    urls = [f"{base}/models" for base in candidates if base]
+    return list(dict.fromkeys(urls))
+
+
+async def _check_tts(ctx: AppContext) -> dict:
+    if not ctx.tts:
+        return {"ok": False, "code": "not_loaded", "hint": "TTS 未加载，请检查设置"}
+    if not getattr(config.tts, "api_key", "").strip():
+        # 本地 TTS（无 Key）与未启用语音的用户都不该在每次启动时被打扰
+        return {"ok": False, "code": "not_configured", "hint": "语音接口未配置 API Key"}
+    try:
+        await asyncio.wait_for(ctx.tts.synthesize("你好"), timeout=15.0)
+        return {"ok": True, "code": "", "hint": ""}
+    except TimeoutError:
+        return {"ok": False, "code": "timeout", "hint": "语音合成超时，请检查网络或接口地址"}
+    except Exception as e:
+        code, hint = _classify_error(e)
+        return {"ok": False, "code": code, "hint": hint}
+
+
+def _classify_error(e: Exception) -> tuple[str, str]:
+    """Map an exception to a (code, hint) pair with actionable Chinese text."""
+    status = getattr(e, "status_code", None) or getattr(e, "code", None)
+    try:
+        status_int = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status_int = None
+    if status_int == 401:
+        return "auth", "API Key 无效或已过期，请检查设置"
+    if status_int == 403:
+        return "forbidden", "访问被拒绝，请检查 API Key 权限"
+    if status_int == 429:
+        return "rate_limit", "请求过于频繁，请稍后重试"
+    if status_int is not None and status_int >= 500:
+        return "server", "服务端错误，请稍后重试"
+    type_name = type(e).__name__
+    if "Connection" in type_name or "Connect" in type_name:
+        return "network", "无法连接服务，请检查网络或接口地址"
+    if "Timeout" in type_name:
+        return "timeout", "连接超时，请检查网络或接口地址"
+    if "NotFound" in type_name:
+        return "not_found", "模型或接口不存在，请检查模型名称"
+    return "error", "请求失败，请检查配置"

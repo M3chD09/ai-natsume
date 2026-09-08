@@ -6,12 +6,14 @@ import SelectField from '../../fields/SelectField.vue'
 import NumberField from '../../fields/NumberField.vue'
 import ModelField from '../../fields/ModelField.vue'
 import AdvancedSection from '../../fields/AdvancedSection.vue'
+import PresetBanner from '../../fields/PresetBanner.vue'
 
 const { form, restartRequired } = useSettingsForm()
 </script>
 
 <template>
     <div>
+        <PresetBanner section="llm" />
         <SelectField
             v-model="form.llm.type"
             label="LLM 类型"

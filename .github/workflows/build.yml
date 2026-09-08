@@ -36,6 +36,8 @@ jobs:
         run: uv run pytest
 
       - name: Build backend (PyInstaller)
+        env:
+          NATSUME_PRESET_URL: ${{ secrets.NATSUME_PRESET_URL || vars.NATSUME_PRESET_URL }}
         run: uv run python scripts/build.py --backend-only
 
       - name: Upload backend artifact

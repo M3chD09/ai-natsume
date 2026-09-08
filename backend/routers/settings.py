@@ -120,3 +120,45 @@ async def fetch_model_list(req: ModelListRequest):
     except Exception as e:
         logger.warning("模型列表请求失败: %s", type(e).__name__)
         return {"models": [], "error": "请求模型列表失败，请检查地址和配置"}
+
+
+@router.post("/api/settings/{section}/restore_preset")
+async def restore_preset(section: str):
+    """Reset a section (llm / image / tts) to builtin preset values.
+
+    Clears user overrides from settings.json + OS keyring, re-applies the
+    preset, rebuilds the affected service, and returns the new source.
+    """
+    from backend.preset import get_source, restore_builtin_section
+
+    if section not in ("llm", "image", "tts"):
+        raise HTTPException(status_code=400, detail=f"无效的配置节: {section}")
+
+    if not restore_builtin_section(section):
+        return {"restored": False, "source": get_source(section)}
+
+    # Rebuild the affected service so the restored values take effect immediately.
+    from backend.app_context import get_context_no_dep
+    from backend.services import rebuild_image, rebuild_image_trigger, rebuild_llm, rebuild_tts
+
+    ctx = get_context_no_dep()
+    if ctx is not None:
+        # The user's overrides are already gone at this point, so a rebuild error must
+        # not turn into "restore failed" — report the reset and flag the restart need.
+        try:
+            if section == "llm":
+                rebuild_llm(ctx)
+            elif section == "image":
+                rebuild_image(ctx)
+                ctx.image_base_prompt, ctx.image_prompts = rebuild_image_trigger(ctx)
+            else:
+                rebuild_tts(ctx)
+        except Exception as e:
+            logger.warning("恢复内置配置后重建服务失败: %s", type(e).__name__)
+            return {
+                "restored": True,
+                "source": get_source(section),
+                "warning": "已恢复内置配置，但服务未能立即重建，请重启应用后生效",
+            }
+
+    return {"restored": True, "source": get_source(section)}

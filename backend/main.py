@@ -47,6 +47,8 @@ async def lifespan(app: FastAPI):
     ctx = AppContext()
     set_context(ctx)
 
+    await init_preset()
+
     await ctx.db.init()
     await init_llm(ctx)
     await init_image_generator(ctx)
@@ -98,6 +100,17 @@ def mount_static():
 
 
 # ========== 启动初始化辅助函数 ==========
+
+
+async def init_preset() -> None:
+    """Fetch remote preset (shared service endpoints + keys) and fill empty config fields."""
+    try:
+        from backend.preset import apply_preset_to_config, fetch_preset
+
+        await fetch_preset()
+        apply_preset_to_config()
+    except Exception as e:
+        logger.warning("Preset 初始化失败: %s", type(e).__name__)
 
 
 async def init_llm(ctx: AppContext) -> None:

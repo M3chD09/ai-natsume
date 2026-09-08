@@ -43,6 +43,8 @@ export const settings = reactive({
     // 取值：'configured'（已配可用）/ 'missing_key'（未配 Key，核心会话需配）/
     //       'disabled'（未启用）/ null（后端不可达，无法判断）
     status: { llm: null, image: null, tts: null },
+    // 各 section 的 api_key 来源：'builtin' / 'user' / 'none'
+    sources: { llm: 'none', image: 'none', tts: 'none' },
 
     // 首启引导向导状态
     setupWizardVisible: false,
@@ -111,6 +113,13 @@ export function normalizeStatus(status) {
 export async function fetchStatus() {
     const raw = await API.getStatus()
     settings.status = normalizeStatus(raw)
+    if (raw) {
+        settings.sources = {
+            llm: raw.llm_source || 'none',
+            image: raw.image_source || 'none',
+            tts: raw.tts_source || 'none',
+        }
+    }
 }
 
 /** 深度合并 override 到 base（保留 base 中未展示的字段）。
@@ -134,6 +143,13 @@ function deepMerge(base, override) {
         }
     }
     return base
+}
+
+/** 内置 preset 负责覆盖的身份字段；恢复后只刷新这些字段，避免旧表单回滚。 */
+const PRESET_IDENTITY_FIELDS = {
+    llm: ['type', 'base_url', 'api_key', 'model_name'],
+    image: ['type', 'base_url', 'api_key', 'model_name'],
+    tts: ['type', 'base_url', 'api_key', 'model_name', 'voice', 'voice_map'],
 }
 
 /** 保存：合并编辑副本到原始配置后 PUT */
@@ -271,6 +287,44 @@ export async function resetMemorySummary() {
     const ok = await API.resetMemorySummary()
     showToast(ok ? '✅ 摘要已重置' : '❌ 重置失败')
     if (ok) await loadMemoryTab()
+}
+
+/* ===== 恢复内置配置 ===== */
+
+/**
+ * 恢复某个 section 的内置配置（清除用户覆盖，重新应用远程下发的共享配置）。
+ * 按服务独立操作：只重置身份字段（Key/地址/模型），保留温度等调优项。
+ */
+export async function restorePreset(section) {
+    const result = await API.restorePreset(section)
+    if (!result) {
+        showToast('❌ 恢复内置配置失败，请检查后端是否可达')
+        return false
+    }
+    const noPreset = !result.restored && result.source === 'user'
+    showToast(result.restored ? '✅ 已恢复内置配置' : noPreset ? 'ℹ️ 没有可恢复的内置配置' : 'ℹ️ 当前已是内置配置')
+    await fetchStatus()
+
+    // 设置页打开期间表单仍保存着恢复前的值；只同步 preset 覆盖的身份字段，
+    // 用户未保存的 temperature / voice_map 等调优项保持不变。
+    if (result.restored) {
+        const data = await API.getSettings()
+        const freshSection = data?.config?.[section]
+        if (freshSection) {
+            for (const field of PRESET_IDENTITY_FIELDS[section] || []) {
+                if (field in freshSection) {
+                    settings.currentData[section][field] = freshSection[field]
+                    settings.form[section][field] = JSON.parse(JSON.stringify(freshSection[field]))
+                }
+            }
+        }
+        // ModelField keeps its own fetch phase/model list; force a clean remount.
+        settings.formVersion++
+        // 后端已清除用户覆盖但服务没能即时重建（如内置配置里的类型暂不支持）：
+        // 明说需要重启，避免用户以为「恢复」没生效而重复点击。
+        if (result.warning) showToast('⚠️ ' + result.warning)
+    }
+    return true
 }
 
 /* ===== 记忆导入导出 ===== */

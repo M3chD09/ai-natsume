@@ -31,6 +31,26 @@ FRONTEND_DIST = DIST / "frontend"
 ELECTRON_DIST = DIST / "electron"
 
 
+def bundle_preset_url() -> None:
+    """把 NATSUME_PRESET_URL 写入打包后的 .env。
+
+    远程 preset 端点返回共享服务配置；安装包里只带 URL，不直接带密钥。
+    后端启动时会从 exe 同级目录读取 .env，再映射到 preset.url。
+    """
+    preset_url = os.environ.get("NATSUME_PRESET_URL", "").strip()
+    if not preset_url:
+        return
+
+    target = BACKEND_DIST / ".env"
+    if target.exists():
+        print(f"⚠️ 已存在 {target}，跳过写入 preset URL")
+        return
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f"NATSUME_PRESET_URL={preset_url}\n", encoding="utf-8")
+    print(f"✅ 已内置 preset URL: {target}")
+
+
 def run_cmd(cmd: list[str], cwd: Path, desc: str, timeout: int | None = None, env: dict | None = None) -> None:
     """运行命令并打印输出"""
     print(f"\n{'=' * 60}")
@@ -103,6 +123,7 @@ def build_backend() -> None:
     else:
         # spec 为 onedir 模式（COLLECT），exe 应位于 dist/backend/ 下
         print(f"⚠️ 未找到可执行文件，请检查打包输出目录: {BACKEND_DIST}")
+    bundle_preset_url()
 
 
 def build_electron() -> None:
@@ -133,6 +154,8 @@ def build_electron() -> None:
             cwd=ROOT,
             desc="npm install electron-builder",
         )
+
+    bundle_preset_url()
 
     run_cmd(
         ["npx", "electron-builder", "--publish", "never"],

@@ -1244,6 +1244,51 @@ body {
     margin-top: 12px;
 }
 
+/* ===== 配置来源横条（内置/自定义） ===== */
+.preset-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    font-size: 13px;
+}
+.preset-banner .preset-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.preset-banner.preset-builtin .preset-dot {
+    background: var(--success);
+}
+.preset-banner.preset-builtin .preset-text {
+    color: var(--text-primary);
+}
+.preset-banner.preset-user .preset-dot {
+    background: #4a9eda;
+}
+.preset-banner.preset-user .preset-text {
+    color: var(--text-secondary);
+}
+.preset-restore-btn {
+    margin-left: auto;
+    padding: 3px 10px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.preset-restore-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--text-secondary);
+}
+
 /* ===== 记忆面板 ===== */
 .memory-add-row {
     display: flex;

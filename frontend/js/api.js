@@ -394,4 +394,22 @@ export const API = {
             return null
         }
     },
+
+    /** 三项服务连通性检测（LLM / image / TTS），返回 { llm, image, tts } 或 null */
+    async diagnosticsCheck() {
+        try {
+            return await this._request('POST', '/api/diagnostics/check')
+        } catch {
+            return null
+        }
+    },
+
+    /** 恢复内置配置（按 section），返回 { restored, source } 或 null */
+    async restorePreset(section) {
+        try {
+            return await this._request('POST', `/api/settings/${section}/restore_preset`)
+        } catch {
+            return null
+        }
+    },
 }

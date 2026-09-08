@@ -49,7 +49,27 @@ async function checkStatus() {
         setTimeout(() => {
             statusList.forEach((msg) => addSystemMessage(msg))
         }, 500)
+        return
     }
+
+    // 全部就绪：异步跑一次连通性检测，静默后台；异常才提示
+    API.diagnosticsCheck().then((results) => {
+        if (!results) return
+        const labels = { llm: '对话', image: '图片', tts: '语音' }
+        // 只报告用户配置过的服务：没填 Key 的可选服务不是故障，设置页徽章已经说明
+        const configured = { llm: status.llm_configured, image: status.image_configured, tts: status.tts_configured }
+        const hints = []
+        for (const [service, result] of Object.entries(results)) {
+            if (result && !result.ok && configured[service]) {
+                hints.push(`⚠️ ${labels[service] || service}服务连接异常：${result.hint}`)
+            }
+        }
+        if (hints.length > 0) {
+            setTimeout(() => {
+                hints.forEach((msg) => addSystemMessage(msg))
+            }, 500)
+        }
+    })
 }
 
 // 仅开发构建暴露 store 供 DevTools 调试；生产不向控制台泄露全部聊天记录

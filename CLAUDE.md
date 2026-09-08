@@ -37,11 +37,12 @@
     2. `phase2_execute_tools()` — tool dispatch via `TOOL_HANDLERS` registry
     3. `phase3_regenerate_text()` — second pass if tools consumed the first pass (passes `tools` to `chat_stream`; required by the Google adapter so FunctionResponse has a matching declaration)
     4. `phase4_generate_image()` — async image generation
-- **Routers**: `backend/routers/` — thin APIRouter package: `chat.py` (thin shell wrapping `stream_chat`), `image.py`, `settings.py`, `memory.py`, `misc.py` (TTS/history/recall/system-prompt/expressions/status)
+- **Routers**: `backend/routers/` — thin APIRouter package: `chat.py` (thin shell wrapping `stream_chat`), `image.py`, `settings.py` (incl. `POST /api/settings/{section}/restore_preset`), `memory.py`, `misc.py` (TTS/history/recall/system-prompt/expressions/status + `POST /api/diagnostics/check`)
 - **Support modules split out of main.py**: `backend/app_context.py` (`AppContext` dataclass + `get_context`/`get_context_no_dep`/`set_context` DI), `backend/prompts.py` (`read_prompt_file`/`get_active_personality`, prompt file cache), `backend/security.py` (`requires_auth`/`protect_remote_requests`/`validate_upstream_url`), `backend/image/persist.py` (`persist_image`/`save_image_and_record`)
 - **LLM adapters**: `backend/llm/` — OpenAI (`openai.py`), Google Gemini (`google.py`), LLM call tracker (`tracker.py`)
 - **Config**: `backend/config.py` — Pydantic models with YAML + env var overrides; `get_data_dir()` resolves the single runtime data dir (`NATSUME_DATA_DIR` env var > packaged fixed `%APPDATA%/AI Natsume` / dev `config.data_dir` > default `<root>/data`); `chat.db`, `settings.json`, `images/`, `logs/` all live under it. Non-loopback server binds require `server.auth_token`.
-- **Settings**: `backend/settings.py` — Runtime settings management (non-secret settings in `settings.json`, API keys/auth token in the OS credential store), apply to config, recreate LLM/Image/TTS at runtime
+- **Settings**: `backend/settings.py` — Runtime settings management (non-secret settings in `settings.json`, API keys/auth token in the OS credential store), apply to config, recreate LLM/Image/TTS at runtime; identity fields still served by the shared preset key are ephemeral (excluded from persistence so remote key rotation keeps working)
+- **Remote preset**: `backend/preset.py` — fetches shared LLM/image/TTS config from `config.preset.url` (env `NATSUME_PRESET_URL`) at startup (`init_preset()` in the lifespan); caches to `<data_dir>/preset_cache.json` for offline fallback; fill-empty semantics (never overwrites user values, but overrides Pydantic defaults when the section has no user key); shared keys are never persisted to `settings.json`/keyring; `get_sources()`/`restore_builtin_section()` drive the status badges and the restore endpoint
 - **Services**: `backend/services.py` — Unified LLM/Image/TTS/Trigger build & rebuild entry (shared by startup and runtime hot-reload)
 - **Factory pattern**: Each subsystem has a `create_*()` factory in its `__init__.py`
 - **SSE format**: `POST /api/chat/stream` returns `{"type": "text|done|error|image_pending|image|image_error|expression", "content": ...}`
@@ -52,10 +53,10 @@
 - `frontend/index.html` — chat UI entry: loads the vendored Live2D libs under `public/` via classic `<script>` tags (pixi v7 / cubismcore / pixi-live2d-display + `window.process` shim), entry is a single module script `/src/main.js`; body is just the `<div id="app">` mount point (all markup lives in SFCs)
 - `frontend/mascot.html` — mascot entry (Vite second page), entry module `/js/mascot-renderer.js`; **stays vanilla JS** (no UI state, Vue adds nothing)
 - `frontend/public/` — static assets copied verbatim (`assets/live2d/*` vendored libs + `rlmlr/` model, `favicon.ico`); model/expression URLs fetched at runtime resolve to `/assets/...`
-- `frontend/src/main.js` — bootstrap: fetch expressions → `Live2DRenderer.configure()` → `createApp(App).mount('#app')` → loadHistory + status check (`checkStatus()` opens the setup wizard when the LLM API key isn't configured — `llm_configured === false`)
+- `frontend/src/main.js` — bootstrap: fetch expressions → `Live2DRenderer.configure()` → `createApp(App).mount('#app')` → loadHistory + status check (`checkStatus()` opens the setup wizard when the LLM API key isn't configured — `llm_configured === false`); when everything is ready it runs `POST /api/diagnostics/check` in the background and surfaces failures only for configured services
 - `frontend/src/stores/` — plain `reactive()` singleton stores (no Pinia): `chat.js` (messages/SSE streaming/speech session wiring/TTS LRU cache/draw dialog/image viewer), `settings.js` (form state: JSON deep-clone of `currentData` as editable copy — not `structuredClone`, which throws DataCloneError on reactive Proxies; tabs remount per open via a `formVersion` `:key` and stay mounted with v-show across tab switches; `fetchStatus()`/`normalizeStatus()` drive the settings-modal connection-status overview; setup-wizard state + `openSetupWizard`/`saveSetupWizard`), `ui.js` (`confirmBox()` promise-based confirm dialog + personality-modal visibility)
 - `frontend/src/utils/` — pure frontend logic: `speechText.js` (sentence segmentation for streamed TTS), `speechSession.js` (speech session state machine for queueing, prefetch, replay, and invalidation)
-- `frontend/src/components/` — SFCs reusing the global style.css classes for visual parity: `Live2DStage.vue` (wraps live2d.js via onMounted; container/canvas IDs unchanged), `EmoteBar.vue`, `chat/*` (ChatPanel/ChatToolbar/MessageList/MessageItem/InputArea/DrawDialog), `modals/*` (SettingsModal + 5 tabs/SetupWizardModal/PersonalityModal/ImageViewer/ConfirmDialog), `fields/*` (FieldShell/TextField/SelectField/NumberField/CheckboxField/ModelField with fetch-models state machine/SizeField/VoiceMapField/AdvancedSection collapsible region)
+- `frontend/src/components/` — SFCs reusing the global style.css classes for visual parity: `Live2DStage.vue` (wraps live2d.js via onMounted; container/canvas IDs unchanged), `EmoteBar.vue`, `chat/*` (ChatPanel/ChatToolbar/MessageList/MessageItem/InputArea/DrawDialog), `modals/*` (SettingsModal + 5 tabs/SetupWizardModal/PersonalityModal/ImageViewer/ConfirmDialog), `fields/*` (FieldShell/TextField/SelectField/NumberField/CheckboxField/ModelField with fetch-models state machine/PresetBanner config-source banner + restore builtin/SizeField/VoiceMapField/AdvancedSection collapsible region)
 - `frontend/js/api.js` (HTTP + SSE client), `live2d.js` (`Live2DRenderer`, web/mascot dual-mode), `toast.js`, `mascot-renderer.js` — kept vanilla and framework-agnostic; imported directly by stores/components
 - Emotion mapping: `EMOTE_MAP` in live2d.js ↔ `emotionsConfig` in desktop/main.js (populated dynamically by `loadEmotions()` from `GET /api/expressions`, not a hardcoded constant)
 - **Emotion single source of truth**: `GET /api/expressions` (driven by `EXPRESSIONS` in `backend/tools.py`), consumed by both the desktop context menu, the EmoteBar, and the settings voice_map
@@ -64,7 +65,7 @@
 
 ### Desktop (Electron)
 
-- `main.js` — Main process (backend subprocess management, window management, system tray). Both windows load the renderer over HTTP: dev uses `VITE_DEV_SERVER_URL` (Vite dev server), otherwise the backend URL
+- `main.js` — Main process (backend subprocess management, window management, system tray incl. a log-directory shortcut). Both windows load the renderer over HTTP: dev uses `VITE_DEV_SERVER_URL` (Vite dev server), otherwise the backend URL
 - `preload.js` — IPC bridge exposing `window.mascotAPI`
 - The mascot window loads `/mascot.html` (served by the backend / Vite dev server); `mascot.html`/`mascot-renderer.js`/`mascot.css` live under `frontend/`
 
@@ -74,6 +75,7 @@
 - `backend.spec` — PyInstaller spec (bundles the `dist/frontend/` build output + `prompts/`, excludes unused libs)
 - `scripts/build.py` — One-click build script
 - **Build flow**: `npm run build` (Vite → `dist/frontend/`) → `pyinstaller backend.spec --clean` → `npx electron-builder` (repo root) → `dist/electron/*.exe`
+- **Preset URL bundling**: when `NATSUME_PRESET_URL` is set (CI injects it from secrets/vars), `scripts/build.py` writes it into `dist/backend/.env` — the installer carries only the preset URL, never the shared keys
 - **Single node_modules**: the root `package.json` holds all JS deps (electron/electron-builder/vite); no per-directory node_modules anymore
 - `desktop/main.js` auto-detects the PyInstaller EXE and falls back to Python dev mode
 - **Static hosting**: backend `server.static_dir` defaults to `./dist/frontend` (Vite build output); `data/settings.json` has a runtime override — after a refactor it must point to `./dist/frontend`
@@ -137,6 +139,7 @@
 - Python tests live in `tests/`; run `uv run pytest`
 - Frontend tests live in `frontend/tests/`; run `npm test`
 - Test scripts in `scripts/` for manual LLM tool call testing
+- `tests/test_preset.py` covers preset fetch/cache fallback, fill-empty semantics, source detection, restore flow, and ephemeral-key persistence
 
 ## Event Flow: SSE Chat Stream
 
@@ -152,4 +155,4 @@ If phase 1 fails after partial text has streamed, `stream_chat()` returns after 
 
 ## Config Priority
 
-settings.json > env var > .env > config.yaml > default value
+user layers (settings.json / keyring / env vars) > remote preset (fills empty identity fields only) > config.yaml > default value

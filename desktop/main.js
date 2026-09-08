@@ -10,7 +10,18 @@
  * 6. 退出时的资源清理
  */
 
-const { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, Tray, dialog, screen } = require('electron')
+const {
+    app,
+    BrowserWindow,
+    ipcMain,
+    Menu,
+    nativeImage,
+    Notification,
+    Tray,
+    dialog,
+    screen,
+    shell,
+} = require('electron')
 const { spawn } = require('child_process')
 const path = require('path')
 const http = require('http')
@@ -655,6 +666,15 @@ function createTray() {
                 } catch (err) {
                     showBackendError(err.message)
                 }
+            },
+        },
+        { type: 'separator' },
+        {
+            label: '📂 打开日志目录',
+            click: () => {
+                const logDir = path.join(app.getPath('userData'), 'logs')
+                if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true })
+                shell.openPath(logDir)
             },
         },
         { type: 'separator' },
