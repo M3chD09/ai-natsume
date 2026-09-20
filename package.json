@@ -26,7 +26,7 @@
         "cross-env": "^10.1.0",
         "electron": "^44.1.1",
         "electron-builder": "^26.15.3",
-        "prettier": "3.9.6",
+        "prettier": "3.9.7",
         "vite": "^8.2.2",
         "wait-on": "^9.1.0"
     },
